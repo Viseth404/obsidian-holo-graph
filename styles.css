@@ -1,0 +1,87 @@
+.view-content.holo-root {
+  --holo-c: #ffb43c;
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+  background: #03060c;
+  color: var(--holo-c);
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  container-type: size;
+  container-name: holo-graph;
+}
+.holo-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+.holo-canvas.is-pointer { cursor: pointer; }
+.holo-canvas.is-grabbing { cursor: grabbing; }
+.holo-scanlines { position: absolute; inset: 0; pointer-events: none;
+  background: repeating-linear-gradient(0deg, rgba(255,255,255,.025) 0 1px, transparent 1px 3px); }
+
+.holo-hud { position: absolute; pointer-events: none; font-size: 11px; letter-spacing: 2px; text-transform: uppercase; }
+.holo-top-left { top: 16px; left: 20px; }
+.holo-top-right { top: 16px; right: 20px; text-align: right; }
+.holo-bottom { bottom: 12px; left: 20px; right: 20px; text-align: center; }
+.holo-big { font-size: 18px; letter-spacing: 6px; text-shadow: 0 0 12px var(--holo-c); }
+.holo-muted { opacity: .6; }
+
+.holo-modes { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; }
+.holo-modes button { background: rgba(0,0,0,.35); border: 1px solid color-mix(in srgb, var(--holo-c) 40%, transparent);
+  color: var(--holo-c); font: inherit; font-size: 11px; letter-spacing: 3px; padding: 7px 14px; cursor: pointer; min-width: 116px;
+  text-align: left; border-radius: 0; box-shadow: none; height: auto; display: block; }
+.holo-modes button small { display: block; font-size: 9px; letter-spacing: 1px; opacity: .65; margin-top: 3px; }
+.holo-modes button.is-active { background: color-mix(in srgb, var(--holo-c) 18%, transparent);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--holo-c) 40%, transparent) inset; }
+
+.holo-ui { position: absolute; top: 80px; left: 20px; width: 240px; }
+.holo-ui input { width: 100%; background: rgba(0,0,0,.45); border: 1px solid color-mix(in srgb, var(--holo-c) 45%, transparent);
+  color: var(--holo-c); padding: 8px 12px; font: inherit; font-size: 12px; letter-spacing: 2px; border-radius: 0; box-shadow: none; }
+.holo-ui input::placeholder { color: color-mix(in srgb, var(--holo-c) 50%, transparent); }
+.holo-ui input:focus { box-shadow: 0 0 14px color-mix(in srgb, var(--holo-c) 45%, transparent); }
+.holo-ability { margin-top: 12px; font-size: 11px; letter-spacing: 1px; line-height: 1.6; border-left: 2px solid var(--holo-c);
+  padding-left: 10px; background: rgba(0,0,0,.3); }
+.holo-ability > div + div { margin-top: 10px; }
+.holo-ability b { display: block; font-weight: 500; letter-spacing: 3px; }
+
+.holo-panel { position: absolute; top: 80px; right: 20px; width: 270px; max-height: calc(100% - 130px); overflow: auto; padding: 14px;
+  font-size: 11px; letter-spacing: 1px; border: 1px solid color-mix(in srgb, var(--holo-c) 40%, transparent); background: rgba(0,0,0,.5);
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px)); }
+.holo-panel h3 { font-size: 12px; letter-spacing: 3px; margin: 0 0 8px; font-weight: 500; color: var(--holo-c); }
+.holo-panel h4 { font-size: 10px; letter-spacing: 2px; margin: 14px 0 4px; font-weight: 500; opacity: .75; color: var(--holo-c); }
+.holo-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 0;
+  border-bottom: 1px dashed color-mix(in srgb, var(--holo-c) 18%, transparent); }
+.holo-row.is-clickable { cursor: pointer; }
+.holo-row.is-clickable:hover .holo-row-label { text-shadow: 0 0 6px var(--holo-c); }
+.holo-row-label { min-width: 0; overflow-wrap: anywhere; }
+.holo-pill { font-size: 9px; padding: 1px 6px; border: 1px solid var(--holo-c); letter-spacing: 1px; white-space: nowrap; }
+.holo-button { background: transparent; border: 1px solid var(--holo-c); color: var(--holo-c); font: inherit; font-size: 10px;
+  letter-spacing: 2px; padding: 3px 9px; cursor: pointer; border-radius: 0; box-shadow: none; height: auto; white-space: nowrap; flex-shrink: 0; }
+.holo-button:hover { background: color-mix(in srgb, var(--holo-c) 18%, transparent); }
+.holo-actions { margin-top: 8px; }
+
+.holo-empty { position: absolute; left: 50%; bottom: 60px; transform: translateX(-50%); text-align: center; pointer-events: none;
+  font-size: 11px; letter-spacing: 2px; text-transform: uppercase; display: none; }
+.holo-empty.is-visible { display: block; }
+
+@container holo-graph (max-width: 1150px) {
+  .holo-modes { top: 58px; left: 20px; transform: none; }
+  .holo-modes button { min-width: 0; padding: 6px 10px; }
+  .holo-ui, .holo-panel { top: 118px; }
+  .holo-panel { max-height: calc(100% - 166px); }
+  .holo-stats { display: none; }
+}
+@container holo-graph (max-width: 760px) {
+  .holo-top-right, .holo-bottom, .holo-sub, .holo-ability { display: none; }
+  .holo-big { font-size: 14px; letter-spacing: 4px; }
+  .holo-modes { top: 44px; left: 12px; right: 12px; gap: 6px; }
+  .holo-modes button { flex: 1; padding: 5px 6px; letter-spacing: 2px; font-size: 10px; }
+  .holo-modes button small { display: none; }
+  .holo-ui { top: 84px; left: 12px; right: 12px; width: auto; }
+  .holo-panel { top: auto; bottom: 12px; left: 12px; right: 12px; width: auto; max-height: 36%; padding: 10px 12px; }
+  .holo-empty { bottom: auto; top: 128px; width: 90%; }
+  .holo-empty .holo-big { font-size: 12px; }
+}
+@container holo-graph (max-height: 560px) {
+  .holo-ability { display: none; }
+}
+
+.holo-root.holo-mode-navigator { --holo-c: #ffb434; }
+.holo-root.holo-mode-sentinel { --holo-c: #ff3c46; }
+.holo-root.holo-mode-architect { --holo-c: #29e0ff; }
