@@ -43,7 +43,9 @@ Holo Graph renders with WebGL ([Three.js](https://threejs.org)). It is crisp by 
 
 | Action | Result |
 | --- | --- |
-| Drag | Rotate the sphere |
+| Drag empty space | Rotate the sphere |
+| Drag a note | Move it anywhere on the sphere, even around to the back. It stays pinned where you drop it |
+| Right-click a note | Open it, or unpin it so the layout can move it again |
 | Scroll | Zoom |
 | Click | Select a note (in Navigator, the first click sets the start and the second sets the end) |
 | Double-click | Open the note |
@@ -56,6 +58,7 @@ Holo Graph renders with WebGL ([Three.js](https://threejs.org)). It is crisp by 
 - **Switch to Navigator mode**
 - **Switch to Sentinel mode**
 - **Switch to Architect mode**
+- **Reset moved notes**
 
 You can also open the view from the globe icon in the ribbon.
 
@@ -67,6 +70,7 @@ You can also open the view from the globe icon in the ribbon.
 | Briefing window | 3 days | Navigator: notes edited within this window pulse |
 | Decay after | 60 days | Sentinel: notes untouched this long are marked as decaying |
 | Mention scan limit | 800 | Architect: how many recent notes are scanned for unlinked mentions |
+| Moved notes | None | Shows how many notes you pinned by dragging, with a button to reset them all |
 | Show tags as nodes | Off | Tags appear as diamonds linked to their notes |
 | Show orphan notes | On | Include notes with no links |
 | Excluded folders | `node_modules, .git, dist, build, .next, .venv, vendor` | Folder names to skip anywhere in the vault |

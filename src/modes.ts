@@ -29,7 +29,7 @@ export const MODES: Record<ModeKey, ModeDefinition> = {
       ["Pathfinder", "Click two notes to trace how your ideas connect."],
       ["Briefing", "Recently edited notes pulse so you know where you left off."],
     ],
-    hint: "Click a note to set the start · click another to trace the path · double-click to open",
+    hint: "Click a note to set the start · click another to trace the path · drag a note to move it · double-click to open",
   },
   sentinel: {
     label: "Sentinel",
@@ -43,7 +43,7 @@ export const MODES: Record<ModeKey, ModeDefinition> = {
       ["Threat scan", "Finds orphan notes and links to notes that don't exist yet."],
       ["Decay", "Notes you haven't touched in a long time glitch and fade."],
     ],
-    hint: "Click an issue on the right to jump to it · double-click a note to open",
+    hint: "Click an issue on the right to jump to it · drag a note to move it · double-click to open",
   },
   architect: {
     label: "Architect",
@@ -57,7 +57,7 @@ export const MODES: Record<ModeKey, ModeDefinition> = {
       ["Blueprint", "Notes regroup into rings by their most specific tag, or by folder."],
       ["Suggest and forge", "Dashed arcs are mentions you never linked. Accept them, or forge a new note off any node."],
     ],
-    hint: "Accept suggested links on the right · click a note, then forge · double-click to open",
+    hint: "Accept suggested links on the right · click a note, then forge · drag a note to move it · double-click to open",
   },
 };
 

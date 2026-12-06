@@ -1,4 +1,4 @@
-import { Plugin, type WorkspaceLeaf } from "obsidian";
+import { Notice, Plugin, type WorkspaceLeaf } from "obsidian";
 import { MODES, MODE_KEYS, isModeKey } from "./modes";
 import { DEFAULT_SETTINGS, HoloGraphSettingTab, type HoloGraphSettings } from "./settings";
 import { HoloGraphView, VIEW_TYPE_HOLO_GRAPH } from "./view";
@@ -36,6 +36,28 @@ export default class HoloGraphPlugin extends Plugin {
       });
     });
 
+    this.addCommand({
+      id: "reset-moved-notes",
+      name: "Reset moved notes",
+      callback: () => {
+        void this.resetPins();
+      },
+    });
+
+    // Keep pinned positions attached to notes when they are renamed or deleted.
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+      const pin = this.settings.pins[oldPath];
+      if (!pin) return;
+      delete this.settings.pins[oldPath];
+      this.settings.pins[file.path] = pin;
+      void this.saveSettings();
+    }));
+    this.registerEvent(this.app.vault.on("delete", (file) => {
+      if (!this.settings.pins[file.path]) return;
+      delete this.settings.pins[file.path];
+      void this.saveSettings();
+    }));
+
     this.addSettingTab(new HoloGraphSettingTab(this.app, this));
   }
 
@@ -56,9 +78,17 @@ export default class HoloGraphPlugin extends Plugin {
     });
   }
 
+  async resetPins(): Promise<void> {
+    const count = Object.keys(this.settings.pins).length;
+    this.settings.pins = {};
+    await this.saveSettings();
+    this.refreshViews();
+    new Notice(count ? `Reset ${count} moved note${count === 1 ? "" : "s"}` : "No moved notes to reset");
+  }
+
   async loadSettings(): Promise<void> {
     const saved = ((await this.loadData()) ?? {}) as Partial<HoloGraphSettings>;
-    this.settings = { ...DEFAULT_SETTINGS, ...saved, colors: { ...DEFAULT_SETTINGS.colors, ...saved.colors } };
+    this.settings = { ...DEFAULT_SETTINGS, ...saved, colors: { ...DEFAULT_SETTINGS.colors, ...saved.colors }, pins: { ...saved.pins } };
     if (!isModeKey(this.settings.mode)) this.settings.mode = DEFAULT_SETTINGS.mode;
   }
 

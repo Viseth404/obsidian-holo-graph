@@ -1,4 +1,4 @@
-import { ItemView, Notice, TFile, debounce, getAllTags, normalizePath, type WorkspaceLeaf } from "obsidian";
+import { ItemView, Menu, Notice, TFile, debounce, getAllTags, normalizePath, type WorkspaceLeaf } from "obsidian";
 import * as THREE from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
@@ -33,6 +33,8 @@ interface GraphNode {
   sy: number;
   z: number;
   hidden: boolean;
+  /** Dragged into place by the user; the layout leaves it where it is. */
+  pinned: boolean;
 }
 interface GraphEdge { s: GraphNode; t: GraphNode; k: string }
 interface Ghost { id: string; src: GraphNode; off: Vec3 }
@@ -112,6 +114,7 @@ export class HoloGraphView extends ItemView {
   private W = 1; private H = 1;
 
   private hover: GraphNode | null = null;
+  private dragNode: GraphNode | null = null;
   private focus: GraphNode | null = null;
   private query = "";
   private pathA: GraphNode | null = null;
@@ -507,10 +510,11 @@ export class HoloGraphView extends ItemView {
       const existing = byId.get(id);
       if (existing) return existing;
       const old = previous.get(id);
-      const home = old ? old.home : randUnit();
+      const pin = this.plugin.settings.pins[id];
+      const home: Vec3 = pin ? norm([...pin]) : old ? old.home : randUnit();
       const node: GraphNode = {
         id, label, kind, file, home, bp: [0, 1, 0], p: old ? old.p : [...home], v: [0, 0, 0],
-        deg: 0, age: 0, group: "other", sx: 0, sy: 0, z: 0, hidden: false,
+        deg: 0, age: 0, group: "other", sx: 0, sy: 0, z: 0, hidden: false, pinned: pin !== undefined,
       };
       byId.set(id, node);
       nodes.push(node);
@@ -897,6 +901,7 @@ export class HoloGraphView extends ItemView {
     }
     nodes.forEach((n, i) => {
       const f = F[i];
+      if (n.pinned || n === this.dragNode) { n.v = [0, 0, 0]; return; }
       for (let k = 0; k < 3; k++) n.v[k] = Math.max(-0.04, Math.min(0.04, (n.v[k] + f[k]) * 0.6));
       n.home = norm(add(n.home, n.v));
     });
@@ -907,6 +912,67 @@ export class HoloGraphView extends ItemView {
     const y2 = p[1] * this.cX - z1 * this.sX, z2 = p[1] * this.sX + z1 * this.cX;
     const s = 3.2 / (3.2 + z2);
     return [this.CX + x1 * this.R * s, this.CY - y2 * this.R * s, z2];
+  }
+
+  /** Rotates a sphere point into view space (x right, y up, z away from the viewer). */
+  private toView(p: Vec3): Vec3 {
+    const x1 = p[0] * this.cY + p[2] * this.sY, z1 = -p[0] * this.sY + p[2] * this.cY;
+    return [x1, p[1] * this.cX - z1 * this.sX, p[1] * this.sX + z1 * this.cX];
+  }
+
+  /** Inverse of toView. */
+  private fromView(v: Vec3): Vec3 {
+    const y = v[1] * this.cX + v[2] * this.sX, z1 = -v[1] * this.sX + v[2] * this.cX;
+    return [v[0] * this.cY - z1 * this.sY, y, v[0] * this.sY + z1 * this.cY];
+  }
+
+  /** The point on the front of the sphere under a screen position, or null outside the sphere. */
+  private screenToSphere(x: number, y: number): Vec3 | null {
+    const u = (x - this.CX) / this.R, v = (this.CY - y) / this.R, a = u * u + v * v, r = 0.93;
+    // Ray from the camera (3.2 in front of the center): x = u·k, y = v·k, z = 3.2·(k - 1).
+    const A = a + 10.24, B = -20.48, Cq = 10.24 - r * r, disc = B * B - 4 * A * Cq;
+    if (disc < 0) return null;
+    const k = (-B - Math.sqrt(disc)) / (2 * A);
+    return norm(this.fromView([u * k, v * k, 3.2 * (k - 1)]));
+  }
+
+  /**
+   * Moves a dragged note. On the front it follows the cursor exactly; past the edge it keeps
+   * rolling around the sphere, so a note can be dragged all the way to the back.
+   */
+  private dragTo(n: GraphNode, x: number, y: number, dx: number, dy: number): void {
+    const exact = this.screenToSphere(x, y);
+    const current = this.toView(n.home);
+    let next: Vec3;
+    const close = exact !== null && exact[0] * n.home[0] + exact[1] * n.home[1] + exact[2] * n.home[2] > 0.8;
+    if (exact && close && current[2] < 0.05) {
+      next = exact;
+    } else {
+      const gain = 1 / (this.R * 0.93 * 1.41), a = dx * gain, b = dy * gain;
+      let [vx, vy, vz] = current;
+      [vx, vz] = [vx * Math.cos(a) - vz * Math.sin(a), vx * Math.sin(a) + vz * Math.cos(a)];
+      [vy, vz] = [vy * Math.cos(b) + vz * Math.sin(b), -vy * Math.sin(b) + vz * Math.cos(b)];
+      next = norm(this.fromView([vx, vy, vz]));
+    }
+    n.home = next;
+    n.p = [...next];
+    n.v = [0, 0, 0];
+  }
+
+  /** Saves where the user dropped a note. */
+  private async pinNode(n: GraphNode): Promise<void> {
+    n.pinned = true;
+    this.plugin.settings.pins[n.id] = [n.home[0], n.home[1], n.home[2]];
+    this.layoutFrames = Math.max(this.layoutFrames, 160);
+    await this.plugin.saveSettings();
+  }
+
+  private async unpinNode(n: GraphNode): Promise<void> {
+    n.pinned = false;
+    delete this.plugin.settings.pins[n.id];
+    this.layoutFrames = Math.max(this.layoutFrames, 240);
+    await this.plugin.saveSettings();
+    new Notice(`Unpinned ${n.label}`);
   }
 
   /** Depth of a point after rotation: -1 faces the viewer, +1 is at the back. */
@@ -957,7 +1023,10 @@ export class HoloGraphView extends ItemView {
     this.R = Math.min(W, H) * 0.34 * zoom;
     this.CX = W / 2;
     this.CY = H / 2 + 14;
-    for (const n of this.nodes) n.p = lerpOnSphere(n.p, modeKey === "architect" ? n.bp : n.home, 0.06);
+    for (const n of this.nodes) {
+      if (n === this.dragNode) continue;
+      n.p = lerpOnSphere(n.p, modeKey === "architect" && !n.pinned ? n.bp : n.home, 0.06);
+    }
 
     /* Colors crossfade toward the current palette. */
     for (const key of ["rgb", "hot", "bgInner", "bgOuter"] as const) C[key].lerp(this.targetColor[key], 0.08);
@@ -1198,14 +1267,18 @@ export class HoloGraphView extends ItemView {
     const cv = this.canvas;
     let drag: { x: number; y: number } | null = null;
     let moved = false;
+    let grabbed: GraphNode | null = null;
     const position = (e: MouseEvent): [number, number] => {
       const rect = cv.getBoundingClientRect();
       return [e.clientX - rect.left, e.clientY - rect.top];
     };
 
     cv.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
       drag = { x: e.clientX, y: e.clientY };
       moved = false;
+      const [px, py] = position(e);
+      grabbed = this.pick(px, py);
       cv.setPointerCapture(e.pointerId);
       cv.addClass("is-grabbing");
     });
@@ -1214,6 +1287,16 @@ export class HoloGraphView extends ItemView {
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
         if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
         if (!moved) return;
+        if (grabbed) {
+          const [px, py] = position(e);
+          this.dragNode = grabbed;
+          this.hover = grabbed;
+          this.dragTo(grabbed, px, py, dx, dy);
+          drag = { x: e.clientX, y: e.clientY };
+          this.autoSpin = false;
+          this.idleAt = performance.now();
+          return;
+        }
         this.rotY += dx * 0.006;
         this.rotX = Math.max(-1.4, Math.min(1.4, this.rotX + dy * 0.006));
         drag = { x: e.clientX, y: e.clientY };
@@ -1231,10 +1314,32 @@ export class HoloGraphView extends ItemView {
         const [x, y] = position(e);
         this.clickNode(this.pick(x, y));
       }
+      if (this.dragNode) {
+        void this.pinNode(this.dragNode);
+        this.dragNode = null;
+      }
       drag = null;
+      grabbed = null;
       cv.removeClass("is-grabbing");
     });
-    cv.addEventListener("pointercancel", () => { drag = null; cv.removeClass("is-grabbing"); });
+    cv.addEventListener("pointercancel", () => {
+      if (this.dragNode) void this.pinNode(this.dragNode);
+      this.dragNode = null;
+      drag = null;
+      grabbed = null;
+      cv.removeClass("is-grabbing");
+    });
+    cv.addEventListener("contextmenu", (e) => {
+      const [x, y] = position(e);
+      const n = this.pick(x, y);
+      if (!n) return;
+      e.preventDefault();
+      const menu = new Menu();
+      if (n.file) menu.addItem((item) => item.setTitle("Open note").setIcon("file-text").onClick(() => this.openNode(n)));
+      if (n.pinned) menu.addItem((item) => item.setTitle("Unpin position").setIcon("pin-off").onClick(() => { void this.unpinNode(n); }));
+      else menu.addItem((item) => item.setTitle("Drag to move and pin").setIcon("move").setDisabled(true));
+      menu.showAtMouseEvent(e);
+    });
     cv.addEventListener("pointerleave", () => { if (!drag) this.hover = null; });
     cv.addEventListener("dblclick", (e) => {
       const [x, y] = position(e);

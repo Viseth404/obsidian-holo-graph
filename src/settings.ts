@@ -18,6 +18,8 @@ export interface HoloGraphSettings {
   glow: number;
   introAnimation: boolean;
   focusZoom: boolean;
+  /** Notes the user dragged into place: note path to a point on the unit sphere. */
+  pins: Record<string, [number, number, number]>;
 }
 
 export const DEFAULT_SETTINGS: HoloGraphSettings = {
@@ -34,6 +36,7 @@ export const DEFAULT_SETTINGS: HoloGraphSettings = {
   glow: 0,
   introAnimation: true,
   focusZoom: true,
+  pins: {},
 };
 
 export class HoloGraphSettingTab extends PluginSettingTab {
@@ -106,6 +109,17 @@ export class HoloGraphSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl).setName("Graph").setHeading();
+
+    const pinCount = Object.keys(settings.pins).length;
+    new Setting(containerEl)
+      .setName("Moved notes")
+      .setDesc(pinCount ? `${pinCount} note${pinCount === 1 ? "" : "s"} pinned where you dragged them.` : "Drag a note on the sphere to pin it in place.")
+      .addButton((button) =>
+        button.setButtonText("Reset positions").setDisabled(pinCount === 0).onClick(async () => {
+          await this.plugin.resetPins();
+          this.display();
+        }),
+      );
 
     new Setting(containerEl)
       .setName("Show tags as nodes")
