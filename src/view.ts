@@ -86,12 +86,12 @@ export class HoloGraphView extends ItemView {
   private shellGrid: THREE.Object3D | null = null;
   private ringSpins: Array<{ object: THREE.Object3D; speed: number }> = [];
   private meridian: THREE.Line | null = null;
-  private backdrop: THREE.Sprite | null = null;
   private coreOuter: THREE.Sprite | null = null;
   private coreInner: THREE.Sprite | null = null;
   private textures: THREE.Texture[] = [];
   private readonly color = colorSet();
   private readonly targetColor = colorSet();
+  private readonly clearColor = new THREE.Color();
 
   private rotY = 0;
   private rotX = -0.25;
@@ -273,8 +273,6 @@ export class HoloGraphView extends ItemView {
       this.scene.add(s);
       return s;
     };
-    this.backdrop = sprite(-1);
-    this.backdrop.position.z = -6;
     this.coreOuter = sprite(0);
     this.coreOuter.scale.setScalar(1.25);
     this.coreInner = sprite(0);
@@ -969,12 +967,8 @@ export class HoloGraphView extends ItemView {
     camera.updateProjectionMatrix();
     this.world.rotation.set(this.rotX, this.rotY, 0);
 
-    renderer.setClearColor(C.bgOuter);
-    if (this.backdrop) {
-      const visible = 2 * 9.2 * Math.tan((camera.fov * Math.PI) / 360);
-      this.backdrop.scale.setScalar(visible * Math.max(1, W / H) * 1.5);
-      this.backdrop.material.color.copy(C.bgInner);
-    }
+    // The clear color is encoded to sRGB once more on the way out, so pre-decode it to keep it dark.
+    renderer.setClearColor(this.clearColor.copy(C.bgOuter).convertSRGBToLinear());
     this.coreOuter?.material.color.copy(C.rgb).multiplyScalar(0.1 * intro);
     this.coreInner?.material.color.copy(C.hot).multiplyScalar(0.18 * intro);
 

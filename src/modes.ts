@@ -24,7 +24,7 @@ export const MODES: Record<ModeKey, ModeDefinition> = {
     rgb: "255,176,52",
     hot: "255,236,180",
     bgInner: "#0b1628",
-    bgOuter: "#02050a",
+    bgOuter: "#010205",
     abilities: [
       ["Pathfinder", "Click two notes to trace how your ideas connect."],
       ["Briefing", "Recently edited notes pulse so you know where you left off."],
@@ -38,7 +38,7 @@ export const MODES: Record<ModeKey, ModeDefinition> = {
     rgb: "255,60,70",
     hot: "255,190,190",
     bgInner: "#1a0507",
-    bgOuter: "#050102",
+    bgOuter: "#030001",
     abilities: [
       ["Threat scan", "Finds orphan notes and links to notes that don't exist yet."],
       ["Decay", "Notes you haven't touched in a long time glitch and fade."],
@@ -52,7 +52,7 @@ export const MODES: Record<ModeKey, ModeDefinition> = {
     rgb: "41,224,255",
     hot: "210,250,255",
     bgInner: "#061a26",
-    bgOuter: "#01060a",
+    bgOuter: "#000305",
     abilities: [
       ["Blueprint", "Notes regroup into rings by their most specific tag, or by folder."],
       ["Suggest and forge", "Dashed arcs are mentions you never linked. Accept them, or forge a new note off any node."],
@@ -97,6 +97,6 @@ export const paletteFor = (key: ModeKey, customHex?: string): Palette => {
     rgb: `${r},${g},${b}`,
     hot: `${mix(r, 255, 0.7)},${mix(g, 255, 0.7)},${mix(b, 255, 0.7)}`,
     bgInner: `${mix(r, 6, 0.93)},${mix(g, 8, 0.93)},${mix(b, 14, 0.93)}`,
-    bgOuter: `${mix(r, 2, 0.98)},${mix(g, 3, 0.98)},${mix(b, 6, 0.98)}`,
+    bgOuter: `${mix(r, 1, 0.99)},${mix(g, 2, 0.99)},${mix(b, 4, 0.99)}`,
   };
 };
