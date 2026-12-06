@@ -37,6 +37,17 @@ export default class HoloGraphPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: "toggle-galaxy",
+      name: "Toggle galaxy view",
+      callback: async () => {
+        await this.activateView();
+        this.app.workspace.getLeavesOfType(VIEW_TYPE_HOLO_GRAPH).forEach((leaf) => {
+          if (leaf.view instanceof HoloGraphView) leaf.view.toggleGalaxy();
+        });
+      },
+    });
+
+    this.addCommand({
       id: "reset-moved-notes",
       name: "Reset moved notes",
       callback: () => {

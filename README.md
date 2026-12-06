@@ -39,6 +39,15 @@ Sentinel always shows orphans, even if you hide them in settings.
 
 Holo Graph renders with WebGL ([Three.js](https://threejs.org)). It is crisp by default; raise **Glow strength** in settings to make lines and notes bloom like light. Colors crossfade when you switch modes.
 
+## Galaxy view
+
+Big vaults get crowded on one sphere. Galaxy view splits your notes into groups of notes that link to each other a lot, and shows each group as its own small sphere. Links between groups are bundled into one arc, brighter when there are more of them. Notes with no links go into an **Unlinked** sphere, and very small groups are collected in **Small groups**.
+
+- Switch with the **Sphere / Galaxy** buttons at the bottom, or the **Toggle galaxy view** command.
+- Click a sphere (or a note in it) to fly into that group. Every mode works inside it. Press **‹ Galaxy** to go back.
+- Searching or picking a note in the side panel flies to the group that note is in.
+- The view opens as a galaxy when your vault has more notes than **Galaxy view above** (150 by default).
+
 ## Controls
 
 | Action | Result |
@@ -58,6 +67,7 @@ Holo Graph renders with WebGL ([Three.js](https://threejs.org)). It is crisp by 
 - **Switch to Navigator mode**
 - **Switch to Sentinel mode**
 - **Switch to Architect mode**
+- **Toggle galaxy view**
 - **Reset moved notes**
 
 You can also open the view from the globe icon in the ribbon.
@@ -71,6 +81,7 @@ You can also open the view from the globe icon in the ribbon.
 | Decay after | 60 days | Sentinel: notes untouched this long are marked as decaying |
 | Mention scan limit | 800 | Architect: how many recent notes are scanned for unlinked mentions |
 | Moved notes | None | Shows how many notes you pinned by dragging, with a button to reset them all |
+| Galaxy view above | 150 | Open as a galaxy of groups when the vault has more notes than this. 0 always opens the single sphere |
 | Show tags as nodes | Off | Tags appear as diamonds linked to their notes |
 | Show orphan notes | On | Include notes with no links |
 | Excluded folders | `node_modules, .git, dist, build, .next, .venv, vendor` | Folder names to skip anywhere in the vault |

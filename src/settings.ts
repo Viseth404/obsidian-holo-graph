@@ -18,6 +18,8 @@ export interface HoloGraphSettings {
   glow: number;
   introAnimation: boolean;
   focusZoom: boolean;
+  /** Open as a galaxy of clusters when the vault has more notes than this. 0 means never. */
+  galaxyThreshold: number;
   /** Notes the user dragged into place: note path to a point on the unit sphere. */
   pins: Record<string, [number, number, number]>;
 }
@@ -36,6 +38,7 @@ export const DEFAULT_SETTINGS: HoloGraphSettings = {
   glow: 0,
   introAnimation: true,
   focusZoom: true,
+  galaxyThreshold: 150,
   pins: {},
 };
 
@@ -118,6 +121,16 @@ export class HoloGraphSettingTab extends PluginSettingTab {
         button.setButtonText("Reset positions").setDisabled(pinCount === 0).onClick(async () => {
           await this.plugin.resetPins();
           this.display();
+        }),
+      );
+
+    new Setting(containerEl)
+      .setName("Galaxy view above")
+      .setDesc("When the vault has more notes than this, the view opens as a galaxy: one small sphere per group of linked notes. Set to 0 to always open the single sphere.")
+      .addSlider((slider) =>
+        slider.setLimits(0, 1000, 10).setValue(settings.galaxyThreshold).onChange(async (value) => {
+          settings.galaxyThreshold = value;
+          await this.plugin.saveSettings();
         }),
       );
 

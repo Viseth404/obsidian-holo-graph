@@ -24,6 +24,14 @@
 .holo-big { font-size: 18px; letter-spacing: 6px; text-shadow: 0 0 12px var(--holo-c); }
 .holo-muted { opacity: .6; }
 
+.holo-nav { position: absolute; bottom: 36px; left: 50%; transform: translateX(-50%); display: none; gap: 6px; align-items: center; }
+.holo-nav.is-visible { display: flex; }
+.holo-nav button { background: rgba(0,0,0,.4); border: 1px solid color-mix(in srgb, var(--holo-c) 40%, transparent); color: var(--holo-c);
+  font: inherit; font-size: 10px; letter-spacing: 3px; padding: 5px 12px; cursor: pointer; border-radius: 0; box-shadow: none; height: auto; }
+.holo-nav button.is-active { background: color-mix(in srgb, var(--holo-c) 18%, transparent); }
+.holo-nav-name { font-size: 11px; letter-spacing: 3px; text-transform: uppercase; color: var(--holo-c); padding-left: 6px;
+  max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .holo-modes { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; }
 .holo-modes button { background: rgba(0,0,0,.35); border: 1px solid color-mix(in srgb, var(--holo-c) 40%, transparent);
   color: var(--holo-c); font: inherit; font-size: 11px; letter-spacing: 3px; padding: 7px 14px; cursor: pointer; min-width: 116px;
@@ -72,6 +80,7 @@
 @container holo-graph (max-width: 760px) {
   .holo-top-right, .holo-bottom, .holo-sub, .holo-ability { display: none; }
   .holo-big { font-size: 14px; letter-spacing: 4px; }
+  .holo-nav { bottom: auto; top: 124px; left: 12px; transform: none; }
   .holo-modes { top: 44px; left: 12px; right: 12px; gap: 6px; }
   .holo-modes button { flex: 1; padding: 5px 6px; letter-spacing: 2px; font-size: 10px; }
   .holo-modes button small { display: none; }
