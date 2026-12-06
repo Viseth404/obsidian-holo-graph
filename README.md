@@ -37,6 +37,8 @@ Sentinel always shows orphans, even if you hide them in settings.
 - **Suggested links.** Holo Graph looks for places where one note mentions another note's title without linking to it. Each one appears as a dashed arc. Press **Link** to turn that mention into a real link. The plugin uses your vault's link format (wikilinks or Markdown) and leaves headings, code and existing links alone.
 - **Forge.** Click a note, then press **Forge linked note** to create a new note next to it that links back.
 
+Holo Graph renders with WebGL ([Three.js](https://threejs.org)) and a bloom pass, so lines and notes glow like light. Colors crossfade when you switch modes.
+
 ## Controls
 
 | Action | Result |
@@ -68,6 +70,10 @@ You can also open the view from the globe icon in the ribbon.
 | Show tags as nodes | Off | Tags appear as diamonds linked to their notes |
 | Show orphan notes | On | Include notes with no links |
 | Excluded folders | `node_modules, .git, dist, build, .next, .venv, vendor` | Folder names to skip anywhere in the vault |
+| Navigator / Sentinel / Architect color | Amber / red / cyan | Pick any color per mode. The reset button restores the built-in color |
+| Glow strength | 0.9 | How much light blooms around notes and lines |
+| Intro animation | On | Zoom in and assemble the sphere when the view opens |
+| Zoom to focused note | On | Zoom in when you select a note, and back out when you clear it |
 | Rotation speed | 1 | Set to 0 to stop the idle spin |
 | Hologram density | 1 | Lower this if the view feels slow |
 

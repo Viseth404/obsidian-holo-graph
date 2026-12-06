@@ -10,11 +10,18 @@
     "lint": "eslint .",
     "version": "node version-bump.mjs && git add manifest.json versions.json"
   },
-  "keywords": ["obsidian", "obsidian-plugin", "graph", "3d", "knowledge-graph"],
+  "keywords": [
+    "obsidian",
+    "obsidian-plugin",
+    "graph",
+    "3d",
+    "knowledge-graph"
+  ],
   "author": "Rithkeoviseth",
   "license": "MIT",
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "@types/three": "^0.187.0",
     "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
     "eslint-plugin-obsidianmd": "^0.6.0",
@@ -22,5 +29,8 @@
     "tslib": "^2.9.1",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.74.0"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
   }
 }

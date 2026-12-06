@@ -1,5 +1,5 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
-import { MODES, MODE_KEYS, type ModeKey } from "./modes";
+import { MODES, MODE_KEYS, rgbToHex, type ModeKey } from "./modes";
 import type HoloGraphPlugin from "./main";
 
 export interface HoloGraphSettings {
@@ -12,6 +12,12 @@ export interface HoloGraphSettings {
   briefingDays: number;
   decayDays: number;
   maxScan: number;
+  /** Custom color per mode as "#rrggbb". Empty means the built-in color. */
+  colors: Record<ModeKey, string>;
+  /** Bloom strength of the glow. */
+  glow: number;
+  introAnimation: boolean;
+  focusZoom: boolean;
 }
 
 export const DEFAULT_SETTINGS: HoloGraphSettings = {
@@ -24,6 +30,10 @@ export const DEFAULT_SETTINGS: HoloGraphSettings = {
   briefingDays: 3,
   decayDays: 60,
   maxScan: 800,
+  colors: { navigator: "", sentinel: "", architect: "" },
+  glow: 0.9,
+  introAnimation: true,
+  focusZoom: true,
 };
 
 export class HoloGraphSettingTab extends PluginSettingTab {
@@ -42,6 +52,11 @@ export class HoloGraphSettingTab extends PluginSettingTab {
     const save = async (): Promise<void> => {
       await this.plugin.saveSettings();
       this.plugin.refreshViews();
+    };
+    /** Saves a setting that only changes how the view looks, without rebuilding the graph. */
+    const saveLook = async (): Promise<void> => {
+      await this.plugin.saveSettings();
+      this.plugin.refreshViews(false);
     };
 
     new Setting(containerEl)
@@ -124,13 +139,63 @@ export class HoloGraphSettingTab extends PluginSettingTab {
 
     new Setting(containerEl).setName("Appearance").setHeading();
 
+    MODE_KEYS.forEach((key) => {
+      const mode = MODES[key];
+      new Setting(containerEl)
+        .setName(`${mode.label} color`)
+        .setDesc(settings.colors[key] ? "Custom color." : "Built-in color.")
+        .addColorPicker((picker) =>
+          picker.setValue(settings.colors[key] || rgbToHex(mode.rgb)).onChange(async (value) => {
+            settings.colors[key] = value;
+            await saveLook();
+          }),
+        )
+        .addExtraButton((button) =>
+          button.setIcon("rotate-ccw").setTooltip("Reset to the built-in color").onClick(async () => {
+            settings.colors[key] = "";
+            await saveLook();
+            this.display();
+          }),
+        );
+    });
+
+    new Setting(containerEl)
+      .setName("Glow strength")
+      .setDesc("How much light blooms around notes and lines.")
+      .addSlider((slider) =>
+        slider.setLimits(0, 3, 0.1).setValue(settings.glow).onChange(async (value) => {
+          settings.glow = value;
+          await saveLook();
+        }),
+      );
+
+    new Setting(containerEl)
+      .setName("Intro animation")
+      .setDesc("Zoom in and assemble the sphere when the view opens.")
+      .addToggle((toggle) =>
+        toggle.setValue(settings.introAnimation).onChange(async (value) => {
+          settings.introAnimation = value;
+          await saveLook();
+        }),
+      );
+
+    new Setting(containerEl)
+      .setName("Zoom to focused note")
+      .setDesc("Zoom in when you select a note, and back out when you clear it.")
+      .addToggle((toggle) =>
+        toggle.setValue(settings.focusZoom).onChange(async (value) => {
+          settings.focusZoom = value;
+          await saveLook();
+        }),
+      );
+
     new Setting(containerEl)
       .setName("Rotation speed")
       .setDesc("Set to 0 to stop the idle spin.")
       .addSlider((slider) =>
         slider.setLimits(0, 3, 0.25).setValue(settings.rotateSpeed).onChange(async (value) => {
           settings.rotateSpeed = value;
-          await save();
+          await saveLook();
         }),
       );
 

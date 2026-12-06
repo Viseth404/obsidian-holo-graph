@@ -63,3 +63,40 @@ export const MODES: Record<ModeKey, ModeDefinition> = {
 
 export const isModeKey = (value: unknown): value is ModeKey =>
   typeof value === "string" && (MODE_KEYS as string[]).includes(value);
+
+/** Colors as "r,g,b" strings (0-255), ready for canvas and CSS. */
+export interface Palette {
+  rgb: string;
+  hot: string;
+  bgInner: string;
+  bgOuter: string;
+}
+
+const HEX_RE = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i;
+
+export const hexToRgb = (hex: string): [number, number, number] | null => {
+  const m = HEX_RE.exec(hex.trim());
+  return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : null;
+};
+
+export const rgbToHex = (rgb: string): string =>
+  "#" + rgb.split(",").map((c) => Number(c).toString(16).padStart(2, "0")).join("");
+
+const hexToRgbString = (hex: string): string => (hexToRgb(hex) ?? [0, 0, 0]).join(",");
+
+/** The palette for a mode, using the user's custom color when one is set. */
+export const paletteFor = (key: ModeKey, customHex?: string): Palette => {
+  const mode = MODES[key];
+  const custom = customHex ? hexToRgb(customHex) : null;
+  if (!custom) {
+    return { rgb: mode.rgb, hot: mode.hot, bgInner: hexToRgbString(mode.bgInner), bgOuter: hexToRgbString(mode.bgOuter) };
+  }
+  const mix = (c: number, target: number, k: number): number => Math.round(c + (target - c) * k);
+  const [r, g, b] = custom;
+  return {
+    rgb: `${r},${g},${b}`,
+    hot: `${mix(r, 255, 0.7)},${mix(g, 255, 0.7)},${mix(b, 255, 0.7)}`,
+    bgInner: `${mix(r, 6, 0.93)},${mix(g, 8, 0.93)},${mix(b, 14, 0.93)}`,
+    bgOuter: `${mix(r, 2, 0.98)},${mix(g, 3, 0.98)},${mix(b, 6, 0.98)}`,
+  };
+};

@@ -1,9 +1,15 @@
 import { ItemView, Notice, TFile, debounce, getAllTags, normalizePath, type WorkspaceLeaf } from "obsidian";
+import * as THREE from "three";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { DynamicLines, DynamicPoints, PointShape, ShellBuilder, createShellMaterial, radialTexture, toColor } from "./gl";
 import {
   DAY_MS, FRONTMATTER_RE, TAU, add, edgeKey, front, hash01, lerpOnSphere, mentionRegExp, norm, randUnit, rnd,
   scale, sleep, sph, type Projected, type Vec3,
 } from "./math";
-import { MODES, MODE_KEYS, type ModeKey } from "./modes";
+import { MODES, MODE_KEYS, paletteFor, type ModeKey, type Palette } from "./modes";
 import type HoloGraphPlugin from "./main";
 
 export const VIEW_TYPE_HOLO_GRAPH = "holo-graph-view";
@@ -31,10 +37,21 @@ interface GraphNode {
 interface GraphEdge { s: GraphNode; t: GraphNode; k: string }
 interface Ghost { id: string; src: GraphNode; off: Vec3 }
 interface Suggestion { s: GraphNode; t: GraphNode; why: string }
-interface Fragment { pts: Vec3[]; ph: number; sp: number; w: number }
-interface ShellPanel { lines: Array<[Vec3, Vec3]>; ph: number }
-interface Ring { r: number; tx: number; tz: number; sp: number; gaps: number }
 interface Spark { lat: number; lon: number; r: number; v: number }
+interface ColorSet { rgb: THREE.Color; hot: THREE.Color; bgInner: THREE.Color; bgOuter: THREE.Color }
+
+const colorSet = (): ColorSet => ({
+  rgb: new THREE.Color(), hot: new THREE.Color(), bgInner: new THREE.Color(), bgOuter: new THREE.Color(),
+});
+
+const scratchRgb = { r: 0, g: 0, b: 0 };
+/** "r,g,b" (0-255, sRGB) for canvas strings. */
+const cssRgb = (c: THREE.Color): string => {
+  c.getRGB(scratchRgb, THREE.SRGBColorSpace);
+  return `${Math.round(scratchRgb.r * 255)},${Math.round(scratchRgb.g * 255)},${Math.round(scratchRgb.b * 255)}`;
+};
+
+const easeOutCubic = (x: number): number => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
 
 export class HoloGraphView extends ItemView {
   private plugin: HoloGraphPlugin;
@@ -48,18 +65,45 @@ export class HoloGraphView extends ItemView {
   private edgeKeys = new Set<string>();
   private fresh = new Map<string, number>();
   private labelDeg = -1;
-
-  private frags: Fragment[] = [];
-  private shellPanels: ShellPanel[] = [];
-  private rings: Ring[] = [];
   private sparks: Spark[] = [];
-  private grid: Vec3[][] = [];
+
+  /* Three.js scene: `flip` mirrors z so the old projection math (viewer at -z) still holds. */
+  private renderer: THREE.WebGLRenderer | null = null;
+  private composer: EffectComposer | null = null;
+  private bloom: UnrealBloomPass | null = null;
+  private readonly scene = new THREE.Scene();
+  private readonly camera = new THREE.PerspectiveCamera(40, 1, 0.1, 50);
+  private readonly flip = new THREE.Group();
+  private readonly world = new THREE.Group();
+  private readonly shellMaterial = createShellMaterial();
+  private readonly edgeLines = new DynamicLines();
+  private readonly nodePoints = new DynamicPoints();
+  private readonly sparkPoints = new DynamicPoints(1024);
+  private shellObjects: THREE.Object3D[] = [];
+  private shellFull: THREE.Object3D | null = null;
+  private shellLite: THREE.Object3D | null = null;
+  private shellPanels: THREE.Object3D | null = null;
+  private shellGrid: THREE.Object3D | null = null;
+  private ringSpins: Array<{ object: THREE.Object3D; speed: number }> = [];
+  private meridian: THREE.Line | null = null;
+  private backdrop: THREE.Sprite | null = null;
+  private coreOuter: THREE.Sprite | null = null;
+  private coreInner: THREE.Sprite | null = null;
+  private textures: THREE.Texture[] = [];
+  private readonly color = colorSet();
+  private readonly targetColor = colorSet();
 
   private rotY = 0;
   private rotX = -0.25;
   private targetY: number | null = null;
   private targetX: number | null = null;
   private zoom = 1;
+  private zoomTarget = 1;
+  private zoomBeforeFocus = 1;
+  private focusZoomed = false;
+  private introAt = -1e9;
+  private modeAt = -1e9;
+  private shownMode: ModeKey | null = null;
   private autoSpin = true;
   private idleAt = 0;
   private scanAt = performance.now();
@@ -83,7 +127,8 @@ export class HoloGraphView extends ItemView {
   private resizeObserver: ResizeObserver | null = null;
 
   private canvas!: HTMLCanvasElement;
-  private ctx!: CanvasRenderingContext2D;
+  private overlayCanvas!: HTMLCanvasElement;
+  private overlay!: CanvasRenderingContext2D;
   private titleEl!: HTMLElement;
   private subEl!: HTMLElement;
   private clockEl!: HTMLElement;
@@ -113,9 +158,10 @@ export class HoloGraphView extends ItemView {
     root.addClass("holo-root");
 
     this.canvas = root.createEl("canvas", { cls: "holo-canvas" });
-    const ctx = this.canvas.getContext("2d");
-    if (!ctx) throw new Error("Canvas 2D is not available");
-    this.ctx = ctx;
+    this.overlayCanvas = root.createEl("canvas", { cls: "holo-overlay" });
+    const overlay = this.overlayCanvas.getContext("2d");
+    if (!overlay) throw new Error("Canvas 2D is not available");
+    this.overlay = overlay;
     root.createDiv({ cls: "holo-scanlines" });
 
     const topLeft = root.createDiv({ cls: "holo-hud holo-top-left" });
@@ -157,9 +203,10 @@ export class HoloGraphView extends ItemView {
     this.emptyEl.createDiv({ cls: "holo-big", text: "No linked data" });
     this.emptyEl.createDiv({ cls: "holo-muted", text: "Create notes and connect them with [[links]] to light up the core." });
 
+    this.initRenderer();
     this.buildShell();
     this.rebuildGraph();
-    this.applyMode();
+    this.applyMode(true);
     this.bindPointer();
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
@@ -171,6 +218,7 @@ export class HoloGraphView extends ItemView {
     this.registerEvent(this.app.vault.on("delete", () => this.requestRebuild()));
     this.registerEvent(this.app.vault.on("rename", () => this.requestRebuild()));
     this.registerInterval(window.setInterval(() => this.clockEl.setText(new Date().toTimeString().slice(0, 8)), 1000));
+    if (this.plugin.settings.introAnimation) this.introAt = performance.now();
     this.raf = window.requestAnimationFrame(this.frame);
   }
 
@@ -178,9 +226,71 @@ export class HoloGraphView extends ItemView {
     this.scanToken++;
     window.cancelAnimationFrame(this.raf);
     this.resizeObserver?.disconnect();
+    this.disposeShell();
+    this.edgeLines.dispose();
+    this.nodePoints.dispose();
+    this.sparkPoints.dispose();
+    this.shellMaterial.dispose();
+    this.textures.forEach((texture) => texture.dispose());
+    this.scene.traverse((object) => {
+      if (object instanceof THREE.Sprite || object instanceof THREE.Line) (object.material as THREE.Material).dispose();
+      if (object instanceof THREE.Line) (object.geometry as THREE.BufferGeometry).dispose();
+    });
+    this.composer?.dispose();
+    this.renderer?.dispose();
+    this.renderer?.forceContextLoss();
+    this.renderer = null;
   }
 
-  /* ---------- modes ---------- */
+  private initRenderer(): void {
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: "high-performance" });
+    } catch {
+      new Notice("Holo graph needs WebGL, which isn't available here.");
+      return;
+    }
+    this.renderer = renderer;
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), this.plugin.settings.glow, 0.4, 0.12);
+    composer.addPass(this.bloom);
+    composer.addPass(new OutputPass());
+    this.composer = composer;
+
+    this.flip.scale.set(1, 1, -1);
+    this.flip.add(this.world);
+    this.scene.add(this.flip);
+    this.world.add(this.edgeLines.object, this.sparkPoints.object, this.nodePoints.object);
+
+    const glow = radialTexture([[0, "rgba(255,255,255,1)"], [0.35, "rgba(255,255,255,0.35)"], [1, "rgba(255,255,255,0)"]]);
+    this.textures.push(glow);
+    const sprite = (order: number): THREE.Sprite => {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glow, transparent: true, blending: THREE.AdditiveBlending, depthTest: false, depthWrite: false,
+      }));
+      s.renderOrder = order;
+      this.scene.add(s);
+      return s;
+    };
+    this.backdrop = sprite(-1);
+    this.backdrop.position.z = -6;
+    this.coreOuter = sprite(0);
+    this.coreOuter.scale.setScalar(1.25);
+    this.coreInner = sprite(0);
+    this.coreInner.scale.setScalar(0.36);
+
+    const points: Vec3[] = [];
+    for (let k = 0; k <= 32; k++) points.push(sph(-Math.PI / 2 + (Math.PI * k) / 32, 0, 1.08));
+    this.meridian = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(points.map((p) => new THREE.Vector3(...p))),
+      new THREE.LineBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthTest: false, depthWrite: false }),
+    );
+    this.meridian.frustumCulled = false;
+    this.world.add(this.meridian);
+  }
+
+  /* ---------- modes and look ---------- */
 
   private async setMode(key: ModeKey): Promise<void> {
     this.plugin.settings.mode = key;
@@ -188,8 +298,29 @@ export class HoloGraphView extends ItemView {
     this.applyMode();
   }
 
-  private applyMode(): void {
+  private palette(): Palette {
+    return paletteFor(this.mode, this.plugin.settings.colors[this.mode]);
+  }
+
+  /** Applies colors and glow. Colors crossfade in the render loop unless `instant`. */
+  private applyLook(instant = false): void {
+    const palette = this.palette();
+    this.contentEl.setCssProps({ "--holo-c": `rgb(${palette.rgb})` });
+    this.targetColor.rgb.copy(toColor(palette.rgb));
+    this.targetColor.hot.copy(toColor(palette.hot));
+    this.targetColor.bgInner.copy(toColor(palette.bgInner));
+    this.targetColor.bgOuter.copy(toColor(palette.bgOuter));
+    if (instant) {
+      for (const key of ["rgb", "hot", "bgInner", "bgOuter"] as const) this.color[key].copy(this.targetColor[key]);
+    }
+    if (this.bloom) this.bloom.strength = this.plugin.settings.glow;
+  }
+
+  private applyMode(initial = false): void {
     const mode = MODES[this.mode];
+    if (!initial && this.shownMode !== this.mode) this.modeAt = performance.now();
+    this.shownMode = this.mode;
+    this.applyLook(initial);
     MODE_KEYS.forEach((key) => this.contentEl.toggleClass(`holo-mode-${key}`, key === this.mode));
     this.titleEl.setText(mode.label);
     this.subEl.setText(mode.sub);
@@ -208,10 +339,17 @@ export class HoloGraphView extends ItemView {
     this.renderPanel();
   }
 
-  onSettingsChanged(): void {
-    this.buildShell();
-    this.rebuildGraph();
-    this.applyMode();
+  /** Called by the plugin when settings change. `rebuild` is false for look-only changes. */
+  onSettingsChanged(rebuild = true): void {
+    if (rebuild) {
+      this.buildShell();
+      this.rebuildGraph();
+      this.applyMode();
+    } else if (this.shownMode !== this.mode) {
+      this.applyMode();
+    } else {
+      this.applyLook();
+    }
   }
 
   private clearSelection(silent = false): void {
@@ -219,7 +357,20 @@ export class HoloGraphView extends ItemView {
     this.pathA = null;
     this.pathB = null;
     this.path = [];
+    this.zoomToFocus(false);
     if (!silent) this.renderPanel();
+  }
+
+  /** Zooms in on a focused note, or back to the previous zoom. */
+  private zoomToFocus(on: boolean): void {
+    if (on && this.plugin.settings.focusZoom) {
+      if (!this.focusZoomed) this.zoomBeforeFocus = this.zoomTarget;
+      this.focusZoomed = true;
+      this.zoomTarget = Math.min(3, Math.max(this.zoomBeforeFocus * 1.5, 1.5));
+    } else if (!on && this.focusZoomed) {
+      this.focusZoomed = false;
+      this.zoomTarget = this.zoomBeforeFocus;
+    }
   }
 
   private resize(): void {
@@ -227,16 +378,43 @@ export class HoloGraphView extends ItemView {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.W = Math.max(1, rect.width);
     this.H = Math.max(1, rect.height);
-    this.canvas.width = this.W * dpr;
-    this.canvas.height = this.H * dpr;
-    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.overlayCanvas.width = this.W * dpr;
+    this.overlayCanvas.height = this.H * dpr;
+    this.overlay.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (this.renderer && this.composer) {
+      this.renderer.setPixelRatio(dpr);
+      this.renderer.setSize(this.W, this.H, false);
+      this.composer.setPixelRatio(dpr);
+      this.composer.setSize(this.W, this.H);
+    }
+    this.nodePoints.setPixelRatio(dpr);
+    this.sparkPoints.setPixelRatio(dpr);
+    (this.shellMaterial.uniforms.uResolution.value as THREE.Vector2).set(this.W, this.H);
   }
 
   /* ---------- hologram geometry ---------- */
 
+  private disposeShell(): void {
+    for (const object of this.shellObjects) {
+      this.world.remove(object);
+      object.traverse((child) => { if (child instanceof THREE.LineSegments) (child.geometry as THREE.BufferGeometry).dispose(); });
+    }
+    this.shellObjects = [];
+    this.ringSpins = [];
+  }
+
   private buildShell(): void {
+    this.disposeShell();
     const d = Math.max(0.2, this.plugin.settings.density);
-    this.frags = [];
+    const lines = (builder: ShellBuilder, parent: THREE.Object3D = this.world): THREE.LineSegments => {
+      const object = new THREE.LineSegments(builder.build(), this.shellMaterial);
+      object.frustumCulled = false;
+      parent.add(object);
+      if (parent === this.world) this.shellObjects.push(object);
+      return object;
+    };
+
+    const full = new ShellBuilder(), lite = new ShellBuilder();
     for (let i = 0; i < Math.round(950 * d); i++) {
       const r = rnd(0.72, 1.04), lat = Math.asin(rnd(-0.98, 0.98)), lon = rnd(0, TAU);
       const alongLat = Math.random() < 0.55, len = rnd(0.03, Math.random() < 0.15 ? 0.6 : 0.18);
@@ -245,47 +423,65 @@ export class HoloGraphView extends ItemView {
         const f = (k / 5) * len;
         pts.push(alongLat ? sph(lat, lon + f, r) : sph(lat + f, lon, r));
       }
-      this.frags.push({ pts, ph: rnd(0, TAU), sp: rnd(0.5, 3), w: rnd(0.6, 1.8) });
+      const phase = rnd(0, TAU), speed = rnd(0.5, 3), width = rnd(0.6, 1.8);
+      full.polyline(pts, phase, speed, 0.5 + 0.4 * width);
+      if (i % 3 === 0) lite.polyline(pts, phase, 0, 0.55);
     }
+    this.shellFull = lines(full);
+    this.shellLite = lines(lite);
 
-    this.shellPanels = [];
+    const panels = new ShellBuilder();
     for (let i = 0; i < Math.round(60 * d); i++) {
       const lat = Math.asin(rnd(-0.85, 0.85)), lon = rnd(0, TAU), r = rnd(0.95, 1.12);
-      const w = rnd(0.04, 0.12), h = rnd(0.05, 0.2);
+      const w = rnd(0.04, 0.12), h = rnd(0.05, 0.2), phase = rnd(0, TAU);
       const c = sph(lat, lon, r);
       const east: Vec3 = [-Math.sin(lon), 0, Math.cos(lon)];
       const north: Vec3 = [-Math.sin(lat) * Math.cos(lon), Math.cos(lat), -Math.sin(lat) * Math.sin(lon)];
       const P = (a: number, b: number): Vec3 => add(c, add(scale(east, a * w), scale(north, b * h)));
-      const lines: Array<[Vec3, Vec3]> = [
-        [P(-1, -1), P(1, -1)], [P(1, -1), P(1, 1)], [P(1, 1), P(-1, 1)], [P(-1, 1), P(-1, -1)],
-      ];
+      panels.polyline([P(-1, -1), P(1, -1), P(1, 1), P(-1, 1), P(-1, -1)], phase, 1.3, 0.7);
       const rungs = 2 + Math.floor(Math.random() * 5);
       for (let k = 1; k < rungs; k++) {
         const b = -1 + (2 * k) / rungs;
-        lines.push([P(-1, b), P(1, b)]);
+        panels.segment(P(-1, b), P(1, b), phase, 1.3, 0.7);
       }
-      this.shellPanels.push({ lines, ph: rnd(0, TAU) });
     }
+    this.shellPanels = lines(panels);
 
-    this.rings = [0.55, 0.47, 0.4, 0.3, 0.18].map((r, i) => ({
-      r, tx: rnd(-1.2, 1.2), tz: rnd(-1.2, 1.2), sp: (i % 2 ? -1 : 1) * rnd(0.2, 0.7), gaps: 3 + (i % 3),
-    }));
-    this.sparks = Array.from({ length: Math.round(150 * d) }, () => ({
-      lat: Math.asin(rnd(-1, 1)), lon: rnd(0, TAU), r: rnd(0.9, 1.3), v: rnd(0.001, 0.004),
-    }));
-
-    this.grid = [];
-    const rad = Math.PI / 180;
+    const grid = new ShellBuilder(), rad = Math.PI / 180;
     for (let la = -75; la <= 75; la += 15) {
       const pts: Vec3[] = [];
       for (let lo = 0; lo <= 360; lo += 10) pts.push(sph(la * rad, lo * rad, 1.02));
-      this.grid.push(pts);
+      grid.polyline(pts, 0, 0, 0.4);
     }
     for (let lo = 0; lo < 360; lo += 20) {
       const pts: Vec3[] = [];
       for (let la = -90; la <= 90; la += 10) pts.push(sph(la * rad, lo * rad, 1.02));
-      this.grid.push(pts);
+      grid.polyline(pts, 0, 0, 0.4);
     }
+    this.shellGrid = lines(grid);
+
+    [0.55, 0.47, 0.4, 0.3, 0.18].forEach((r, i) => {
+      const gaps = 3 + (i % 3), arcs = new ShellBuilder();
+      for (let g = 0; g < gaps; g++) {
+        const a0 = (g * TAU) / gaps, len = (TAU / gaps) * 0.72, pts: Vec3[] = [];
+        for (let k = 0; k <= 24; k++) {
+          const a = a0 + (len * k) / 24;
+          pts.push([Math.cos(a) * r, Math.sin(a) * r, 0]);
+        }
+        arcs.polyline(pts, 0, 0, r < 0.25 ? 1.3 : 0.9);
+      }
+      const tiltZ = new THREE.Group(), tiltX = new THREE.Group();
+      tiltZ.rotation.z = rnd(-1.2, 1.2);
+      tiltX.rotation.x = rnd(-1.2, 1.2);
+      tiltZ.add(tiltX);
+      this.world.add(tiltZ);
+      this.shellObjects.push(tiltZ);
+      this.ringSpins.push({ object: lines(arcs, tiltX), speed: (i % 2 ? -1 : 1) * rnd(0.2, 0.7) });
+    });
+
+    this.sparks = Array.from({ length: Math.round(150 * d) }, () => ({
+      lat: Math.asin(rnd(-1, 1)), lon: rnd(0, TAU), r: rnd(0.9, 1.3), v: rnd(0.001, 0.004),
+    }));
   }
 
   /* ---------- vault data ---------- */
@@ -710,43 +906,43 @@ export class HoloGraphView extends ItemView {
     return [this.CX + x1 * this.R * s, this.CY - y2 * this.R * s, z2];
   }
 
-  private stroke(pts: Projected[], rgb: string, alpha: number, width: number, dash?: number[]): void {
-    const ctx = this.ctx;
-    ctx.setLineDash(dash ?? []);
-    ctx.beginPath();
-    pts.forEach((q, i) => (i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])));
-    if (!dash) {
-      ctx.strokeStyle = `rgba(${rgb},${alpha * 0.22})`;
-      ctx.lineWidth = width * 3.5;
-      ctx.stroke();
-    }
-    ctx.strokeStyle = `rgba(${rgb},${alpha})`;
-    ctx.lineWidth = width;
-    ctx.stroke();
-    ctx.setLineDash([]);
+  /** Depth of a point after rotation: -1 faces the viewer, +1 is at the back. */
+  private depth(p: Vec3): number {
+    const z1 = -p[0] * this.sY + p[2] * this.cY;
+    return p[1] * this.sX + z1 * this.cX;
   }
 
-  /** Great-circle arc between two points on the sphere, lifted off the surface. */
-  private arc(a: Vec3, b: Vec3, lift = 0.13): Projected[] {
+  /** Great-circle arc between two points on the sphere, lifted off the surface (sphere coordinates). */
+  private arc(a: Vec3, b: Vec3, lift = 0.13, steps = 14): Vec3[] {
     const dot = Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]));
-    const omega = Math.acos(dot) || 1e-3, so = Math.sin(omega), pts: Projected[] = [];
-    for (let i = 0; i <= 14; i++) {
-      const t = i / 14, s1 = Math.sin((1 - t) * omega) / so, s2 = Math.sin(t * omega) / so;
+    const omega = Math.acos(dot) || 1e-3, so = Math.sin(omega), pts: Vec3[] = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps, s1 = Math.sin((1 - t) * omega) / so, s2 = Math.sin(t * omega) / so;
       const r = 0.93 + lift * Math.sin(Math.PI * t);
-      pts.push(this.project([(a[0] * s1 + b[0] * s2) * r, (a[1] * s1 + b[1] * s2) * r, (a[2] * s1 + b[2] * s2) * r]));
+      pts.push([(a[0] * s1 + b[0] * s2) * r, (a[1] * s1 + b[1] * s2) * r, (a[2] * s1 + b[2] * s2) * r]);
     }
     return pts;
   }
 
   private readonly frame = (now: number): void => {
     this.raf = window.requestAnimationFrame(this.frame);
-    if (!this.contentEl.isShown()) return;
+    const renderer = this.renderer, composer = this.composer;
+    if (!renderer || !composer || !this.contentEl.isShown()) return;
 
-    const ctx = this.ctx, t = now / 1000, modeKey = this.mode, M = MODES[modeKey], settings = this.plugin.settings;
-    const W = this.W, H = this.H;
+    const ctx = this.overlay, t = now / 1000, modeKey = this.mode, settings = this.plugin.settings;
+    const W = this.W, H = this.H, C = this.color;
     this.layoutStep();
 
-    if (this.autoSpin && this.targetY === null) this.rotY += (modeKey === "sentinel" ? 0.0035 : 0.0022) * settings.rotateSpeed;
+    /* Animation: intro zoom, eased zoom, a short pulse when the mode changes. */
+    const intro = easeOutCubic((now - this.introAt) / 1600);
+    const modeProgress = Math.min(1, (now - this.modeAt) / 650);
+    const pulse = 1 - 0.08 * Math.sin(Math.PI * modeProgress);
+    this.zoom += (this.zoomTarget - this.zoom) * 0.12;
+    const zoom = this.zoom * (0.3 + 0.7 * intro) * pulse;
+
+    if (this.autoSpin && this.targetY === null) {
+      this.rotY += (modeKey === "sentinel" ? 0.0035 : 0.0022) * settings.rotateSpeed + (1 - intro) * 0.05;
+    }
     if (!this.autoSpin && now - this.idleAt > 5000) this.autoSpin = true;
     if (this.targetY !== null && this.targetX !== null) {
       this.rotY += (this.targetY - this.rotY) * 0.08;
@@ -755,89 +951,77 @@ export class HoloGraphView extends ItemView {
     }
     this.cY = Math.cos(this.rotY); this.sY = Math.sin(this.rotY);
     this.cX = Math.cos(this.rotX); this.sX = Math.sin(this.rotX);
-    this.R = Math.min(W, H) * 0.34 * this.zoom;
+    this.R = Math.min(W, H) * 0.34 * zoom;
     this.CX = W / 2;
     this.CY = H / 2 + 14;
-    const { CX, CY, R } = this;
     for (const n of this.nodes) n.p = lerpOnSphere(n.p, modeKey === "architect" ? n.bp : n.home, 0.06);
 
-    ctx.globalCompositeOperation = "source-over";
-    const bg = ctx.createRadialGradient(CX, CY, 0, CX, CY, Math.max(W, H) * 0.7);
-    bg.addColorStop(0, M.bgInner);
-    bg.addColorStop(1, M.bgOuter);
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, W, H);
-    ctx.globalCompositeOperation = "lighter";
+    /* Colors crossfade toward the current palette. */
+    for (const key of ["rgb", "hot", "bgInner", "bgOuter"] as const) C[key].lerp(this.targetColor[key], 0.08);
+    const rgb = cssRgb(C.rgb), hot = cssRgb(C.hot);
+
+    /* Camera: perspective that matches the projection used for picking and labels. */
+    const camera = this.camera;
+    camera.aspect = W / H;
+    camera.fov = (2 * Math.atan(H / (2 * 3.2 * this.R)) * 180) / Math.PI;
+    camera.position.set(0, 0, 3.2);
+    camera.setViewOffset(W, H, 0, -14, W, H);
+    camera.updateProjectionMatrix();
+    this.world.rotation.set(this.rotX, this.rotY, 0);
+
+    renderer.setClearColor(C.bgOuter);
+    if (this.backdrop) {
+      const visible = 2 * 9.2 * Math.tan((camera.fov * Math.PI) / 360);
+      this.backdrop.scale.setScalar(visible * Math.max(1, W / H) * 1.5);
+      this.backdrop.material.color.copy(C.bgInner);
+    }
+    this.coreOuter?.material.color.copy(C.rgb).multiplyScalar(0.1 * intro);
+    this.coreInner?.material.color.copy(C.hot).multiplyScalar(0.18 * intro);
+
+    const uniforms = this.shellMaterial.uniforms;
+    uniforms.uTime.value = t;
+    (uniforms.uColor.value as THREE.Color).copy(C.rgb).multiplyScalar(intro);
+    uniforms.uGlitch.value = modeKey === "sentinel" && Math.sin(t * 7.3) > 0.93 ? 1 : 0;
+    const architect = modeKey === "architect";
+    if (this.shellFull) this.shellFull.visible = !architect;
+    if (this.shellPanels) this.shellPanels.visible = !architect;
+    if (this.shellLite) this.shellLite.visible = architect;
+    if (this.shellGrid) this.shellGrid.visible = architect;
+    for (const ring of this.ringSpins) ring.object.rotation.z = t * ring.speed * (modeKey === "sentinel" ? 1.8 : 1);
+
+    let scanLon: number | null = null;
+    if (this.meridian) {
+      this.meridian.visible = modeKey === "sentinel";
+      if (this.meridian.visible) {
+        scanLon = (((now - this.scanAt) / 1000) * 1.2) % TAU;
+        this.meridian.rotation.y = -scanLon;
+        (this.meridian.material as THREE.LineBasicMaterial).color.copy(C.hot).multiplyScalar(1.4);
+      }
+    }
+
+    const lines = this.edgeLines, sparks = this.sparkPoints, points = this.nodePoints;
+    lines.reset();
+    sparks.reset();
+    points.reset();
+    ctx.clearRect(0, 0, W, H);
     ctx.lineCap = "round";
 
-    const core = ctx.createRadialGradient(CX, CY, 0, CX, CY, R * 0.6);
-    core.addColorStop(0, `rgba(${M.hot},.5)`);
-    core.addColorStop(0.15, `rgba(${M.rgb},.22)`);
-    core.addColorStop(1, `rgba(${M.rgb},0)`);
-    ctx.fillStyle = core;
-    ctx.beginPath(); ctx.arc(CX, CY, R * 0.6, 0, TAU); ctx.fill();
+    for (const spark of this.sparks) {
+      spark.r += spark.v;
+      if (spark.r > 1.35) { spark.r = 0.9; spark.lat = Math.asin(rnd(-1, 1)); spark.lon = rnd(0, TAU); }
+      const p = sph(spark.lat, spark.lon, spark.r);
+      sparks.push(p, C.hot, (1 - (spark.r - 0.9) / 0.45) * front(this.depth(p)) * 0.8 * intro, 0.35, PointShape.Spark);
+    }
 
-    const glitch = modeKey === "sentinel" && Math.sin(t * 7.3) > 0.93;
-    if (modeKey === "architect") {
-      for (const line of this.grid) {
-        const pts = line.map((p) => this.project(p));
-        this.stroke(pts, M.rgb, 0.05 + 0.25 * front(pts[Math.floor(pts.length / 2)][2]), 0.7);
-      }
-      this.frags.forEach((f, i) => {
-        if (i % 3) return;
-        const pts = f.pts.map((p) => this.project(p));
-        this.stroke(pts, M.rgb, 0.05 + 0.4 * front(pts[2][2]) ** 2, 0.7);
-      });
+    if (architect) {
       const G = this.groups.length;
       ctx.font = "10px Menlo, monospace";
       this.groups.forEach((group, gi) => {
         const lat = (G > 1 ? 0.95 - gi * (1.9 / (G - 1)) : 0) * 0.85;
         const q = this.project(sph(lat, -this.rotY + Math.PI / 2 + 1.3, 1.12));
-        ctx.fillStyle = `rgba(${M.rgb},.55)`;
+        ctx.fillStyle = `rgba(${rgb},.55)`;
         ctx.fillText(`— ${group.toUpperCase()}`, q[0], q[1]);
       });
-    } else {
-      for (const f of this.frags) {
-        const pts = f.pts.map((p) => this.project(p)), fr = front(pts[2][2]), flicker = 0.65 + 0.35 * Math.sin(t * f.sp + f.ph);
-        if (glitch) pts.forEach((q) => { q[0] += rnd(-6, 6); });
-        this.stroke(pts, M.rgb, (0.08 + 0.7 * fr * fr) * flicker, f.w * (0.6 + 0.6 * fr));
-      }
-      for (const panel of this.shellPanels) {
-        const flicker = 0.6 + 0.4 * Math.sin(t * 1.3 + panel.ph);
-        for (const [p0, p1] of panel.lines) {
-          const a = this.project(p0), b = this.project(p1);
-          this.stroke([a, b], M.rgb, (0.05 + 0.5 * front((a[2] + b[2]) / 2) ** 2) * flicker, 0.9);
-        }
-      }
-    }
-
-    for (const ring of this.rings) {
-      const angle = t * ring.sp * (modeKey === "sentinel" ? 1.8 : 1);
-      const ca = Math.cos(ring.tx), sa = Math.sin(ring.tx), cb = Math.cos(ring.tz), sb = Math.sin(ring.tz);
-      for (let g = 0; g < ring.gaps; g++) {
-        const pts: Projected[] = [], a0 = angle + (g * TAU) / ring.gaps, len = (TAU / ring.gaps) * 0.72;
-        for (let k = 0; k <= 24; k++) {
-          const a = a0 + (len * k) / 24, x = Math.cos(a) * ring.r, y = Math.sin(a) * ring.r, y1 = y * ca, z1 = y * sa;
-          pts.push(this.project([x * cb - y1 * sb, x * sb + y1 * cb, z1]));
-        }
-        this.stroke(pts, M.rgb, 0.5, ring.r < 0.25 ? 2.2 : 1.3);
-      }
-    }
-
-    for (const spark of this.sparks) {
-      spark.r += spark.v;
-      if (spark.r > 1.35) { spark.r = 0.9; spark.lat = Math.asin(rnd(-1, 1)); spark.lon = rnd(0, TAU); }
-      const q = this.project(sph(spark.lat, spark.lon, spark.r)), a = (1 - (spark.r - 0.9) / 0.45) * front(q[2]);
-      ctx.fillStyle = `rgba(${M.hot},${a * 0.8})`;
-      ctx.fillRect(q[0], q[1], 1.6, 1.6);
-    }
-
-    let scanLon: number | null = null;
-    if (modeKey === "sentinel") {
-      scanLon = (((now - this.scanAt) / 1000) * 1.2) % TAU;
-      const pts: Projected[] = [];
-      for (let k = 0; k <= 30; k++) pts.push(this.project(sph(-Math.PI / 2 + (Math.PI * k) / 30, scanLon, 1.08)));
-      this.stroke(pts, M.hot, 0.8, 2.4);
     }
 
     const visible = this.visibleNodes(), visibleSet = new Set(visible);
@@ -852,17 +1036,17 @@ export class HoloGraphView extends ItemView {
     };
 
     for (const e of this.edges) {
-      const pts = this.arc(e.s.p, e.t.p), mid = front(pts[7][2]);
+      const pts = this.arc(e.s.p, e.t.p), mid = front(this.depth(pts[7]));
       const isPath = onPath(e.s, e.t), on = isPath || (active !== null && (e.s === active || e.t === active));
       const freshAt = this.fresh.get(e.k), isFresh = freshAt !== undefined && now - freshAt < 3000;
       const dim = routing ? !isPath : active !== null && !on;
       const alpha = isFresh ? 1 : dim ? 0.05 : on ? 1 : 0.14 + 0.45 * mid;
-      this.stroke(pts, on || isFresh ? M.hot : M.rgb, alpha, isPath ? 2.6 : on || isFresh ? 1.8 : 1);
+      const color = on || isFresh ? C.hot : C.rgb;
+      lines.polyline(pts, color, alpha * (isPath ? 2 : on || isFresh ? 1.5 : 1.1) * intro);
       if (!dim) {
         const speed = isPath ? 1.2 : 0.4;
-        const k = Math.floor(((t * speed + e.s.deg * 0.13 + e.t.deg * 0.07) % 1) * 14), q = pts[k];
-        ctx.fillStyle = `rgba(${M.hot},${on ? 1 : 0.35 + 0.5 * mid})`;
-        ctx.beginPath(); ctx.arc(q[0], q[1], isPath ? 3.5 : 2, 0, TAU); ctx.fill();
+        const k = Math.floor(((t * speed + e.s.deg * 0.13 + e.t.deg * 0.07) % 1) * 14);
+        sparks.push(pts[k], C.hot, (on ? 1 : 0.35 + 0.5 * mid) * intro, isPath ? 0.9 : 0.5, PointShape.Spark);
       }
     }
 
@@ -870,26 +1054,23 @@ export class HoloGraphView extends ItemView {
       ctx.font = "10px Menlo, monospace";
       for (const ghost of this.ghosts) {
         const gp = norm(add(ghost.src.p, ghost.off));
-        const pts = this.arc(ghost.src.p, gp, 0.06), q = this.project(scale(gp, 0.93)), fr = front(q[2]);
+        const q = this.project(scale(gp, 0.93)), fr = front(q[2]);
         const flick = Math.sin(t * 9 + ghost.id.length) > 0;
-        this.stroke(pts, M.rgb, (flick ? 0.9 : 0.3) * (0.3 + 0.7 * fr), 1.2, [4, 5]);
+        lines.polyline(this.arc(ghost.src.p, gp, 0.06), C.rgb, (flick ? 0.9 : 0.3) * (0.3 + 0.7 * fr), true);
         ctx.setLineDash([3, 3]);
-        ctx.strokeStyle = `rgba(${M.hot},${0.4 + 0.6 * fr})`;
+        ctx.strokeStyle = `rgba(${hot},${0.4 + 0.6 * fr})`;
         ctx.lineWidth = 1.2;
         ctx.beginPath(); ctx.arc(q[0], q[1], 7, 0, TAU); ctx.stroke();
         ctx.setLineDash([]);
         if (fr > 0.5) {
-          ctx.fillStyle = `rgba(${M.hot},${fr})`;
+          ctx.fillStyle = `rgba(${hot},${fr})`;
           ctx.fillText(`✕ ${ghost.id.toUpperCase()} (MISSING)`, q[0] + 12, q[1] + 3);
         }
       }
     }
-    if (modeKey === "architect") {
+    if (architect) {
       this.suggestions.forEach((s, i) => {
-        const pts = this.arc(s.s.p, s.t.p, 0.22);
-        ctx.lineDashOffset = -t * 20;
-        this.stroke(pts, M.hot, 0.3 + 0.3 * Math.sin(t * 3 + i), 1.3, [6, 6]);
-        ctx.lineDashOffset = 0;
+        lines.polyline(this.arc(s.s.p, s.t.p, 0.22, 24), C.hot, 0.35 + 0.3 * Math.sin(t * 3 + i), true, Math.floor(t * 6));
       });
     }
 
@@ -905,7 +1086,7 @@ export class HoloGraphView extends ItemView {
       const endpoint = n === this.pathA || n === this.pathB;
       const highlighted = n === active || hit || inPath || endpoint || (nb?.has(n) ?? false);
       let lit = routing ? inPath : !active || n === active || (nb?.has(n) ?? false);
-      let rgb = n === active || hit || inPath || endpoint ? M.hot : M.rgb;
+      let useHot = n === active || hit || inPath || endpoint;
       let alpha = lit ? 0.25 + 0.75 * fr : 0.07;
       let x = n.sx;
       const y = n.sy, k = highlighted ? 1 : crowd;
@@ -913,14 +1094,14 @@ export class HoloGraphView extends ItemView {
       let tag: string | null = null;
 
       if (modeKey === "navigator" && n.file && n.age <= settings.briefingDays && !routing) {
-        const pulse = (t * 1.2 + n.deg * 0.1) % 1;
-        ctx.strokeStyle = `rgba(${M.hot},${(1 - pulse) * 0.8 * fr})`;
+        const ring = (t * 1.2 + n.deg * 0.1) % 1;
+        ctx.strokeStyle = `rgba(${hot},${(1 - ring) * 0.8 * fr})`;
         ctx.lineWidth = 1.2;
-        ctx.beginPath(); ctx.arc(x, y, r + 4 + pulse * 16, 0, TAU); ctx.stroke();
+        ctx.beginPath(); ctx.arc(x, y, r + 4 + ring * 16, 0, TAU); ctx.stroke();
         tag = n.age ? `${n.age}D` : "NEW";
       }
       if (modeKey === "sentinel" && n.file) {
-        if (n.deg === 0) { rgb = M.hot; alpha = 0.5 + 0.5 * Math.abs(Math.sin(t * 4)); r = Math.max(r, 6); tag = "ORPHAN"; lit = true; }
+        if (n.deg === 0) { useHot = true; alpha = 0.5 + 0.5 * Math.abs(Math.sin(t * 4)); r = Math.max(r, 6); tag = "ORPHAN"; lit = true; }
         if (n.age >= settings.decayDays) {
           alpha *= 0.45 + 0.25 * Math.sin(t * 13 + n.age);
           x += Math.sin(t * 31 + n.age) * 2.2;
@@ -929,43 +1110,33 @@ export class HoloGraphView extends ItemView {
         if (scanLon !== null) {
           const lon = Math.atan2(n.home[2], n.home[0]);
           const d = Math.abs(((lon - scanLon + TAU * 1.5) % TAU) - Math.PI);
-          if (d < 0.15) { alpha = 1; rgb = M.hot; }
+          if (d < 0.15) { alpha = 1; useHot = true; }
         }
       }
 
-      if (k > 0.35 || n.deg > 2 || tag) {
-        const glow = ctx.createRadialGradient(x, y, 0, x, y, r * 4);
-        glow.addColorStop(0, `rgba(${rgb},${alpha * 0.9 * Math.max(k, tag ? 0.8 : 0)})`);
-        glow.addColorStop(1, `rgba(${rgb},0)`);
-        ctx.fillStyle = glow;
-        ctx.beginPath(); ctx.arc(x, y, r * 4, 0, TAU); ctx.fill();
-      }
-      ctx.strokeStyle = `rgba(${rgb},${alpha})`;
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      if (modeKey === "architect" || n.kind === "tag") {
-        ctx.moveTo(x, y - r * 1.2); ctx.lineTo(x + r * 1.2, y); ctx.lineTo(x, y + r * 1.2); ctx.lineTo(x - r * 1.2, y); ctx.closePath();
-      } else {
-        ctx.arc(x, y, r, 0, TAU);
-      }
-      ctx.stroke();
-      ctx.fillStyle = `rgba(${M.hot},${alpha})`;
-      ctx.beginPath(); ctx.arc(x, y, r * 0.4, 0, TAU); ctx.fill();
+      const brightness = alpha * (highlighted || tag ? 0.8 : 0.4 + 0.3 * k) * intro;
+      const shape = architect || n.kind === "tag" ? PointShape.Diamond : PointShape.Circle;
+      points.push(scale(n.p, 0.93), useHot ? C.hot : C.rgb, brightness, r, shape);
 
       if (n === active || hit || endpoint) {
         const a0 = t * 2.5;
-        ctx.strokeStyle = `rgba(${M.hot},.9)`;
+        ctx.strokeStyle = `rgba(${hot},.9)`;
         ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.arc(x, y, r + 9, a0, a0 + 2.2); ctx.stroke();
-        ctx.beginPath(); ctx.arc(x, y, r + 9, a0 + 3.3, a0 + 4.6); ctx.stroke();
+        ctx.beginPath(); ctx.arc(n.sx, y, r + 9, a0, a0 + 2.2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(n.sx, y, r + 9, a0 + 3.3, a0 + 4.6); ctx.stroke();
       }
-      const important = n.deg > this.labelDeg || tag !== null || highlighted || modeKey === "architect";
-      if (lit && important && (fr > 0.6 || n === active || hit || inPath)) {
+      const important = n.deg > this.labelDeg || tag !== null || highlighted || architect;
+      if (lit && important && intro > 0.8 && (fr > 0.6 || n === active || hit || inPath)) {
         ctx.font = `${n === active ? 13 : 10}px Menlo, monospace`;
-        ctx.fillStyle = `rgba(${rgb},${n === active || inPath ? 1 : Math.min(1, (fr - 0.45) * 2.2)})`;
+        ctx.fillStyle = `rgba(${useHot ? hot : rgb},${n === active || inPath ? 1 : Math.min(1, (fr - 0.45) * 2.2)})`;
         ctx.fillText(n.label.toUpperCase() + (tag ? `  [${tag}]` : ""), x + r + 9, y + 3);
       }
     }
+
+    lines.commit();
+    sparks.commit();
+    points.commit();
+    composer.render();
 
     this.frames++;
     if (now - this.fpsT > 1000) {
@@ -1002,6 +1173,7 @@ export class HoloGraphView extends ItemView {
   private setFocus(n: GraphNode | null): void {
     this.focus = n;
     if (n) this.flyTo(n);
+    this.zoomToFocus(n !== null);
     this.renderPanel();
   }
 
@@ -1009,11 +1181,12 @@ export class HoloGraphView extends ItemView {
     if (this.mode === "navigator") {
       if (!n) return;
       if (!this.pathA || this.pathB) {
-        this.pathA = n; this.pathB = null; this.path = []; this.focus = n; this.flyTo(n);
+        this.pathA = n; this.pathB = null; this.path = []; this.focus = n; this.flyTo(n); this.zoomToFocus(true);
       } else if (n !== this.pathA) {
         this.pathB = n;
         this.path = this.findPath(this.pathA, this.pathB);
         this.focus = null;
+        this.zoomToFocus(false);
         new Notice(this.path.length ? `Route found · ${this.path.length - 1} hops` : `No route from ${this.pathA.label} to ${n.label}`);
       }
       this.renderPanel();
@@ -1070,7 +1243,8 @@ export class HoloGraphView extends ItemView {
     });
     cv.addEventListener("wheel", (e) => {
       e.preventDefault();
-      this.zoom = Math.max(0.5, Math.min(2.5, this.zoom * (e.deltaY < 0 ? 1.08 : 0.93)));
+      this.focusZoomed = false;
+      this.zoomTarget = Math.max(0.5, Math.min(3, this.zoomTarget * (e.deltaY < 0 ? 1.12 : 0.89)));
     }, { passive: false });
   }
 }

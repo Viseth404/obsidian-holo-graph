@@ -31,7 +31,7 @@ export default class HoloGraphPlugin extends Plugin {
           this.settings.mode = key;
           await this.saveSettings();
           await this.activateView();
-          this.refreshViews();
+          this.refreshViews(false);
         },
       });
     });
@@ -49,15 +49,16 @@ export default class HoloGraphPlugin extends Plugin {
     await workspace.revealLeaf(leaf);
   }
 
-  refreshViews(): void {
+  /** Updates open views. Pass `false` when only the look changed, to skip rebuilding the graph. */
+  refreshViews(rebuild = true): void {
     this.app.workspace.getLeavesOfType(VIEW_TYPE_HOLO_GRAPH).forEach((leaf) => {
-      if (leaf.view instanceof HoloGraphView) leaf.view.onSettingsChanged();
+      if (leaf.view instanceof HoloGraphView) leaf.view.onSettingsChanged(rebuild);
     });
   }
 
   async loadSettings(): Promise<void> {
     const saved = ((await this.loadData()) ?? {}) as Partial<HoloGraphSettings>;
-    this.settings = { ...DEFAULT_SETTINGS, ...saved };
+    this.settings = { ...DEFAULT_SETTINGS, ...saved, colors: { ...DEFAULT_SETTINGS.colors, ...saved.colors } };
     if (!isModeKey(this.settings.mode)) this.settings.mode = DEFAULT_SETTINGS.mode;
   }
 
