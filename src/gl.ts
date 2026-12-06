@@ -179,7 +179,7 @@ export class DynamicPoints extends DynamicBuffer {
     super({ position: 3, aColor: 3, aSize: 1, aShape: 1 }, capacity);
     this.material = new THREE.ShaderMaterial({
       ...additive,
-      uniforms: { uPixelRatio: { value: 1 } },
+      uniforms: { uPixelRatio: { value: 1 }, uHalo: { value: 0 } },
       vertexShader: /* glsl */ `
         attribute vec3 aColor;
         attribute float aSize;
@@ -197,6 +197,7 @@ export class DynamicPoints extends DynamicBuffer {
         }
       `,
       fragmentShader: /* glsl */ `
+        uniform float uHalo;
         varying vec3 vColor;
         varying float vSize;
         varying float vShape;
@@ -211,7 +212,7 @@ export class DynamicPoints extends DynamicBuffer {
           float px = 1.0 / max(vSize * 4.0, 1.0);
           float ring = 1.0 - smoothstep(0.0, 1.5 * px, abs(d - 0.25));
           float core = 1.0 - smoothstep(0.08, 0.1 + px, d);
-          float glow = exp(-d * d * 18.0) * 0.35;
+          float glow = exp(-d * d * 18.0) * 0.35 * uHalo;
           vec3 hot = mix(vColor, vec3(max(vColor.r, max(vColor.g, vColor.b))), 0.35) * 1.2;
           vec3 color = vColor * (ring + glow) + hot * core;
           if (color.r + color.g + color.b < 0.004) discard;
@@ -225,6 +226,11 @@ export class DynamicPoints extends DynamicBuffer {
 
   setPixelRatio(ratio: number): void {
     this.material.uniforms.uPixelRatio.value = ratio;
+  }
+
+  /** Soft halo around notes, 0 (crisp) to 1. */
+  setHalo(amount: number): void {
+    this.material.uniforms.uHalo.value = amount;
   }
 
   push(p: Vec3, color: THREE.Color, brightness: number, size: number, shape: PointShape): void {

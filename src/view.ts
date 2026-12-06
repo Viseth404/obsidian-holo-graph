@@ -311,7 +311,12 @@ export class HoloGraphView extends ItemView {
     if (instant) {
       for (const key of ["rgb", "hot", "bgInner", "bgOuter"] as const) this.color[key].copy(this.targetColor[key]);
     }
-    if (this.bloom) this.bloom.strength = this.plugin.settings.glow;
+    const glow = this.plugin.settings.glow;
+    if (this.bloom) {
+      this.bloom.strength = glow;
+      this.bloom.enabled = glow > 0;
+    }
+    this.nodePoints.setHalo(Math.min(1, glow));
   }
 
   private applyMode(initial = false): void {
@@ -969,8 +974,8 @@ export class HoloGraphView extends ItemView {
 
     // The clear color is encoded to sRGB once more on the way out, so pre-decode it to keep it dark.
     renderer.setClearColor(this.clearColor.copy(C.bgOuter).convertSRGBToLinear());
-    this.coreOuter?.material.color.copy(C.rgb).multiplyScalar(0.1 * intro);
-    this.coreInner?.material.color.copy(C.hot).multiplyScalar(0.18 * intro);
+    this.coreOuter?.material.color.copy(C.rgb).multiplyScalar(0.1 * intro * Math.min(1, settings.glow));
+    this.coreInner?.material.color.copy(C.hot).multiplyScalar(0.18 * intro * Math.min(1, settings.glow));
 
     const uniforms = this.shellMaterial.uniforms;
     uniforms.uTime.value = t;

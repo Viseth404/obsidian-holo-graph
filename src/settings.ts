@@ -31,7 +31,7 @@ export const DEFAULT_SETTINGS: HoloGraphSettings = {
   decayDays: 60,
   maxScan: 800,
   colors: { navigator: "", sentinel: "", architect: "" },
-  glow: 0.9,
+  glow: 0,
   introAnimation: true,
   focusZoom: true,
 };
@@ -161,7 +161,7 @@ export class HoloGraphSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Glow strength")
-      .setDesc("How much light blooms around notes and lines.")
+      .setDesc("How much light blooms around notes and lines. Set to 0 for a crisp look.")
       .addSlider((slider) =>
         slider.setLimits(0, 3, 0.1).setValue(settings.glow).onChange(async (value) => {
           settings.glow = value;
