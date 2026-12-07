@@ -70,9 +70,9 @@ export class HoloGraphSettingTab extends PluginSettingTab {
       .setDesc("Navigator finds routes, Sentinel finds problems, Architect builds connections.")
       .addDropdown((dropdown) => {
         MODE_KEYS.forEach((key) => dropdown.addOption(key, `${MODES[key].label} · ${MODES[key].tagline}`));
-        dropdown.setValue(settings.mode).onChange(async (value) => {
+        dropdown.setValue(settings.mode).onChange((value) => {
           settings.mode = value as ModeKey;
-          await save();
+          void save();
         });
       });
 
