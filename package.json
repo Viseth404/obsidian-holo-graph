@@ -1,6 +1,6 @@
 {
   "name": "obsidian-holo-graph",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Explore your notes as a holographic 3D sphere with navigation, integrity scan, and link-building modes.",
   "main": "main.js",
   "type": "module",
