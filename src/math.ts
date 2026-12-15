@@ -51,3 +51,71 @@ export const edgeKey = (a: string, b: string): string => (a < b ? `${a}|${b}` : 
 export const sleep = (ms: number): Promise<void> => new Promise((resolve) => window.setTimeout(resolve, ms));
 
 export const FRONTMATTER_RE = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/;
+
+/**
+ * Splits a graph into communities with the Louvain method (greedy modularity, then merging).
+ * Deterministic. Returns a community id per node; isolated nodes get their own id.
+ */
+export const communities = (count: number, edges: Array<[number, number]>): number[] => {
+  let n = count;
+  let adj: Array<Map<number, number>> = Array.from({ length: n }, () => new Map<number, number>());
+  let self: number[] = new Array<number>(n).fill(0);
+  for (const [a, b] of edges) {
+    if (a === b) continue;
+    adj[a].set(b, (adj[a].get(b) ?? 0) + 1);
+    adj[b].set(a, (adj[b].get(a) ?? 0) + 1);
+  }
+  let member = Array.from({ length: count }, (_, i) => i);
+
+  for (let level = 0; level < 10; level++) {
+    const k = adj.map((links, i) => {
+      let sum = 2 * self[i];
+      for (const w of links.values()) sum += w;
+      return sum;
+    });
+    const m2 = k.reduce((a, b) => a + b, 0);
+    if (!m2) break;
+    const comm = Array.from({ length: n }, (_, i) => i);
+    const tot = k.slice();
+    let improved = false;
+    for (let pass = 0; pass < 20; pass++) {
+      let moved = false;
+      for (let i = 0; i < n; i++) {
+        const current = comm[i];
+        const links = new Map<number, number>();
+        for (const [j, w] of adj[i]) links.set(comm[j], (links.get(comm[j]) ?? 0) + w);
+        tot[current] -= k[i];
+        let best = current, bestGain = (links.get(current) ?? 0) - (tot[current] * k[i]) / m2;
+        for (const [c, w] of links) {
+          const gain = w - (tot[c] * k[i]) / m2;
+          if (gain > bestGain + 1e-12) { best = c; bestGain = gain; }
+        }
+        tot[best] += k[i];
+        if (best !== current) { comm[i] = best; moved = true; improved = true; }
+      }
+      if (!moved) break;
+    }
+    if (!improved) break;
+
+    // Merge each community into one node and repeat on the smaller graph.
+    const ids = new Map<number, number>();
+    comm.forEach((c) => { if (!ids.has(c)) ids.set(c, ids.size); });
+    const size = ids.size;
+    const nextAdj: Array<Map<number, number>> = Array.from({ length: size }, () => new Map<number, number>());
+    const nextSelf: number[] = new Array<number>(size).fill(0);
+    for (let i = 0; i < n; i++) {
+      const ci = ids.get(comm[i]) ?? 0;
+      nextSelf[ci] += self[i];
+      for (const [j, w] of adj[i]) {
+        const cj = ids.get(comm[j]) ?? 0;
+        if (ci === cj) nextSelf[ci] += w / 2;
+        else nextAdj[ci].set(cj, (nextAdj[ci].get(cj) ?? 0) + w);
+      }
+    }
+    member = member.map((x) => ids.get(comm[x]) ?? 0);
+    n = size;
+    adj = nextAdj;
+    self = nextSelf;
+  }
+  return member;
+};

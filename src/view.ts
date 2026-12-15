@@ -6,7 +6,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { DynamicLines, DynamicPoints, PointShape, ShellBuilder, createShellMaterial, radialTexture, toColor } from "./gl";
 import {
-  DAY_MS, FRONTMATTER_RE, TAU, add, edgeKey, front, hash01, lerpOnSphere, mentionRegExp, norm, randUnit, rnd,
+  DAY_MS, FRONTMATTER_RE, TAU, add, communities, edgeKey, front, hash01, lerpOnSphere, mentionRegExp, norm, randUnit, rnd,
   scale, sleep, sph, type Projected, type Vec3,
 } from "./math";
 import { MODES, MODE_KEYS, paletteFor, type ModeKey, type Palette } from "./modes";
@@ -147,6 +147,10 @@ export class HoloGraphView extends ItemView {
   private level: ViewLevel = "sphere";
   private clusterIndex = -1;
   private clusterHub = "";
+  /** Open as a galaxy once links are known, unless the user already picked a view. */
+  private autoGalaxy = true;
+  /** False until Obsidian has resolved links, which can be after the view opens at startup. */
+  private linksReady = false;
   private navEl!: HTMLElement;
   private focus: GraphNode | null = null;
   private query = "";
@@ -243,9 +247,8 @@ export class HoloGraphView extends ItemView {
 
     this.initRenderer();
     this.buildShell();
+    this.linksReady = Object.keys(this.app.metadataCache.resolvedLinks).length > 0;
     this.rebuildGraph();
-    const threshold = this.plugin.settings.galaxyThreshold;
-    if (threshold > 0 && this.nodes.length > threshold && this.clusters.length >= 2) this.level = "galaxy";
     this.applyMode(true);
     this.updateNav();
     this.bindPointer();
@@ -254,7 +257,10 @@ export class HoloGraphView extends ItemView {
     this.resizeObserver.observe(root);
     this.resize();
 
-    this.registerEvent(this.app.metadataCache.on("resolved", () => this.requestRebuild()));
+    this.registerEvent(this.app.metadataCache.on("resolved", () => {
+      this.linksReady = true;
+      this.requestRebuild();
+    }));
     this.registerEvent(this.app.vault.on("create", () => this.requestRebuild()));
     this.registerEvent(this.app.vault.on("delete", () => this.requestRebuild()));
     this.registerEvent(this.app.vault.on("rename", () => this.requestRebuild()));
@@ -636,6 +642,11 @@ export class HoloGraphView extends ItemView {
       else this.level = "galaxy";
     }
     if (this.level !== "sphere" && this.clusters.length < 2) this.level = "sphere";
+    if (this.autoGalaxy && this.linksReady) {
+      this.autoGalaxy = false;
+      const threshold = settings.galaxyThreshold;
+      if (threshold > 0 && nodes.length > threshold && this.clusters.length >= 2) this.level = "galaxy";
+    }
     if (this.navEl) this.updateNav();
 
     if (this.focus && !byId.has(this.focus.id)) this.focus = null;
@@ -1434,40 +1445,27 @@ export class HoloGraphView extends ItemView {
   /* ---------- clusters ---------- */
 
   /**
-   * Splits the graph into groups of notes that link to each other a lot (label propagation).
+   * Splits the graph into groups of notes that link to each other a lot (Louvain).
    * Unlinked notes, tiny groups and the long tail get their own catch-all clusters.
    */
   private computeClusters(): void {
     const nodes = this.nodes, N = nodes.length;
     const index = new Map(nodes.map((n, i) => [n, i]));
-    const adj: number[][] = nodes.map(() => []);
+    const linked: boolean[] = nodes.map(() => false);
+    const pairs: Array<[number, number]> = [];
     for (const e of this.edges) {
       const i = index.get(e.s), j = index.get(e.t);
       if (i === undefined || j === undefined) continue;
-      adj[i].push(j);
-      adj[j].push(i);
+      pairs.push([i, j]);
+      linked[i] = linked[j] = true;
     }
-    // Hubs first, so their labels spread.
-    adj.forEach((list) => list.sort((a, b) => nodes[b].deg - nodes[a].deg));
-    const order = nodes.map((_, i) => i).sort((a, b) => nodes[b].deg - nodes[a].deg || (nodes[a].id < nodes[b].id ? -1 : 1));
-    const label = nodes.map((_, i) => i);
-    for (let pass = 0; pass < 25; pass++) {
-      let changed = false;
-      for (const i of order) {
-        if (!adj[i].length) continue;
-        const counts = new Map<number, number>();
-        for (const j of adj[i]) counts.set(label[j], (counts.get(label[j]) ?? 0) + 1);
-        let best = label[i], bestCount = counts.get(label[i]) ?? 0;
-        for (const [l, c] of counts) if (c > bestCount) { best = l; bestCount = c; }
-        if (best !== label[i]) { label[i] = best; changed = true; }
-      }
-      if (!changed) break;
-    }
+    // Louvain keeps groups apart even when a home note or tag links to everything.
+    const label = communities(N, pairs);
 
     const groups = new Map<number, GraphNode[]>();
     const unlinked: GraphNode[] = [], other: GraphNode[] = [];
     for (let i = 0; i < N; i++) {
-      if (!adj[i].length) { unlinked.push(nodes[i]); continue; }
+      if (!linked[i]) { unlinked.push(nodes[i]); continue; }
       const list = groups.get(label[i]);
       if (list) list.push(nodes[i]);
       else groups.set(label[i], [nodes[i]]);
@@ -1560,6 +1558,7 @@ export class HoloGraphView extends ItemView {
       new Notice("Not enough separate groups of notes for a galaxy yet.");
       scope = "sphere";
     }
+    this.autoGalaxy = false;
     this.level = scope;
     this.afterScopeChange(false);
   }
@@ -1572,6 +1571,7 @@ export class HoloGraphView extends ItemView {
   private enterCluster(index: number, keepSelection = false): void {
     const c = this.clusters[index];
     if (!c) return;
+    this.autoGalaxy = false;
     this.level = "cluster";
     this.clusterIndex = index;
     this.clusterHub = c.hubId;
