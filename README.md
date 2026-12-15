@@ -41,6 +41,8 @@ Holo Graph renders with WebGL ([Three.js](https://threejs.org)). It is crisp by 
 
 ## Galaxy view
 
+![Galaxy view](https://raw.githubusercontent.com/Viseth404/obsidian-holo-graph/main/docs/galaxy.png)
+
 Big vaults get crowded on one sphere. Galaxy view splits your notes into groups of notes that link to each other a lot, and shows each group as its own small sphere. A home or index note that links to everything doesn't merge the groups together. Links between groups are bundled into one arc, brighter when there are more of them. Notes with no links go into an **Unlinked** sphere, and very small groups are collected in **Small groups**.
 
 - Switch with the **Sphere / Galaxy** buttons at the bottom, or the **Toggle galaxy view** command.
