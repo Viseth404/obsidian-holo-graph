@@ -1,7 +1,7 @@
 {
   "id": "holo-graph",
   "name": "Holo Graph",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "minAppVersion": "1.7.2",
   "description": "Explore your notes as a holographic 3D sphere with navigation, integrity scan, and link-building modes.",
   "author": "Rithkeoviseth",
