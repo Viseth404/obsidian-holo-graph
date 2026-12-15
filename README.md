@@ -2,7 +2,7 @@
 
 Explore your Obsidian vault as a glowing holographic sphere. Notes sit on the surface, links arc between them, and three modes turn the graph into a tool: find routes between ideas, scan the vault for problems, and build new connections.
 
-![Navigator mode](docs/navigator.png)
+![Navigator mode](https://raw.githubusercontent.com/Viseth404/obsidian-holo-graph/main/docs/navigator.png)
 
 ## Modes
 
@@ -20,7 +20,7 @@ Explore your Obsidian vault as a glowing holographic sphere. Notes sit on the su
 
 ### Sentinel: scan and critique
 
-![Sentinel mode](docs/sentinel.png)
+![Sentinel mode](https://raw.githubusercontent.com/Viseth404/obsidian-holo-graph/main/docs/sentinel.png)
 
 - **Integrity score.** A score from 0 to 100% based on orphans, broken links and stale notes.
 - **Orphans.** Notes with no links in or out pulse red.
@@ -31,7 +31,7 @@ Sentinel always shows orphans, even if you hide them in settings.
 
 ### Architect: build and connect
 
-![Architect mode](docs/architect.png)
+![Architect mode](https://raw.githubusercontent.com/Viseth404/obsidian-holo-graph/main/docs/architect.png)
 
 - **Blueprint.** Notes regroup into rings by their most specific tag, or by folder when they have no tags.
 - **Suggested links.** Holo Graph looks for places where one note mentions another note's title without linking to it. Each one appears as a dashed arc. Press **Link** to turn that mention into a real link. The plugin uses your vault's link format (wikilinks or Markdown) and leaves headings, code and existing links alone.
@@ -41,7 +41,7 @@ Holo Graph renders with WebGL ([Three.js](https://threejs.org)). It is crisp by 
 
 ## Galaxy view
 
-Big vaults get crowded on one sphere. Galaxy view splits your notes into groups of notes that link to each other a lot, and shows each group as its own small sphere. Links between groups are bundled into one arc, brighter when there are more of them. Notes with no links go into an **Unlinked** sphere, and very small groups are collected in **Small groups**.
+Big vaults get crowded on one sphere. Galaxy view splits your notes into groups of notes that link to each other a lot, and shows each group as its own small sphere. A home or index note that links to everything doesn't merge the groups together. Links between groups are bundled into one arc, brighter when there are more of them. Notes with no links go into an **Unlinked** sphere, and very small groups are collected in **Small groups**.
 
 - Switch with the **Sphere / Galaxy** buttons at the bottom, or the **Toggle galaxy view** command.
 - Click a sphere (or a note in it) to fly into that group. Every mode works inside it. Press **‹ Galaxy** to go back.
